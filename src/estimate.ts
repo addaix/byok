@@ -7,6 +7,7 @@
  * "cost not estimated", never $0. Figures are rounded on the page (words to the thousand, dollars
  * to two significant figures): they are estimates, not quotes.
  */
+import { resolveMessages, say, type MessagesInput } from './messages';
 import type { ModelChoice } from './types';
 
 /** A rough rule for English text: a token is about three quarters of a word. */
@@ -58,11 +59,25 @@ export function formatDollars(dollars: number): string {
 }
 
 /** A cost as a page says it: "about $0.48", or "cost not estimated" without a price. */
-export const formatCost = (cost: number | null): string => (cost === null ? 'cost not estimated' : `about ${formatDollars(cost)}`);
+export function formatCost(cost: number | null, messages?: MessagesInput): string {
+  const words = resolveMessages(messages);
+  return cost === null ? words['cost.not_estimated'] : say(words, 'cost.about', { amount: formatDollars(cost) });
+}
 
 /** After a run: "Sent about 81,000 words (about $0.32)", or "(cost not estimated)" without a price. */
-export function sentWords({ words, replyWords, model }: { words: number; replyWords: number; model: Pick<ModelChoice, 'price'> }): string {
-  return `Sent about ${roundWords(words)} words (${formatCost(costOf({ inputWords: words, outputWords: replyWords }, model))})`;
+export function sentWords({
+  words,
+  replyWords,
+  model,
+  messages,
+}: {
+  words: number;
+  replyWords: number;
+  model: Pick<ModelChoice, 'price'>;
+  messages?: MessagesInput;
+}): string {
+  const cost = formatCost(costOf({ inputWords: words, outputWords: replyWords }, model), messages);
+  return say(resolveMessages(messages), 'cost.sent', { words: roundWords(words), cost });
 }
 
 /** Words in a text (for "sent about N words"). */
@@ -71,9 +86,8 @@ export function wordCount(text: string): number {
 }
 
 /** The price of a model as one help line, or what a page says without one. */
-export function priceLine(model: Pick<ModelChoice, 'price'>): string {
+export function priceLine(model: Pick<ModelChoice, 'price'>, messages?: MessagesInput): string {
   const p = model.price;
-  return p
-    ? `$${p.input_per_mtok} per million tokens sent, $${p.output_per_mtok} per million in replies.`
-    : 'No price is known here for this model, so a request shows "cost not estimated".';
+  const words = resolveMessages(messages);
+  return p ? say(words, 'price.known', { input: p.input_per_mtok, output: p.output_per_mtok }) : words['price.unknown'];
 }

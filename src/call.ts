@@ -14,6 +14,7 @@
 import { APICallError, generateText, RetryError, type LanguageModel } from 'ai';
 import { CATALOG, modelChoice, serviceInfo } from './catalog';
 import { codeFor, plainError } from './errors';
+import type { MessagesInput } from './messages';
 import type { ByokSettings } from './store';
 import { anthropic } from './services/anthropic';
 import { google } from './services/google';
@@ -27,19 +28,25 @@ export type { CallOptions, Driver } from './services/driver';
 export const DRIVERS: Readonly<Record<ServiceId, Driver>> = { anthropic, openai, google };
 
 /** Any failure of a model call as a `ModelCallError` whose message never contains the key. */
-export function toModelCallError(error: unknown, info: Pick<ServiceInfo, 'name'>, { model = '' }: { model?: string } = {}): ModelCallError {
+export function toModelCallError(
+  error: unknown,
+  info: Pick<ServiceInfo, 'name'>,
+  { model = '', messages }: { model?: string; messages?: MessagesInput } = {},
+): ModelCallError {
   if (error instanceof ModelCallError) return error;
   // The AI SDK retries a 429 or a 5xx, then throws a RetryError holding the last failure.
   const last = RetryError.isInstance(error) ? error.lastError : error;
   if (APICallError.isInstance(last)) {
-    return plainError(codeFor(last.statusCode, last.responseBody ?? ''), info, { model, status: last.statusCode });
+    return plainError(codeFor(last.statusCode, last.responseBody ?? ''), info, { model, status: last.statusCode, messages });
   }
   // A browser reports "no network" and "refused by CORS" alike: a TypeError from fetch.
-  if (last instanceof TypeError) return plainError('network', info, { model });
-  return plainError('failed', info, { model });
+  if (last instanceof TypeError) return plainError('network', info, { model, messages });
+  return plainError('failed', info, { model, messages });
 }
 
 export interface CallOptionsIn {
+  /** The words of the error sentences, over the English (see `DEFAULT_MESSAGES`). */
+  messages?: MessagesInput;
   /** The services and models offered (default: byok's catalog). */
   catalog?: Catalog;
   /** Replaces the network for every call (tests pass a fake transport). */
@@ -69,11 +76,11 @@ function driverFor(service: ServiceId): Driver {
 }
 
 /** Checks the key at once (a `no_key` error before any request) and names the model to send. */
-function prepare(choice: KeyedChoice, catalog: Catalog) {
+function prepare(choice: KeyedChoice, catalog: Catalog, messages?: MessagesInput) {
   const info = serviceInfo(choice.service, catalog);
   const driver = driverFor(choice.service);
   const apiKey = choice.apiKey.trim();
-  if (!apiKey) throw plainError('no_key', info);
+  if (!apiKey) throw plainError('no_key', info, { messages });
   return { info, driver, apiKey, model: modelChoice(choice.service, choice.model, catalog) };
 }
 
@@ -81,8 +88,8 @@ function prepare(choice: KeyedChoice, catalog: Catalog) {
  * The AI SDK language model for a choice, for apps that call the SDK themselves (streaming, tool
  * calling). Map their failures with `toModelCallError(error, resolved.service, { model })`.
  */
-export async function resolveChoice(choice: KeyedChoice, { catalog = CATALOG, fetch }: CallOptionsIn = {}): Promise<ResolvedModel> {
-  const { info, driver, apiKey, model } = prepare(choice, catalog);
+export async function resolveChoice(choice: KeyedChoice, { catalog = CATALOG, fetch, messages }: CallOptionsIn = {}): Promise<ResolvedModel> {
+  const { info, driver, apiKey, model } = prepare(choice, catalog, messages);
   const languageModel = await driver.languageModel(apiKey, model.id, { fetch });
   return { service: info, model, languageModel, providerOptions: driver.callOptions };
 }
@@ -130,8 +137,8 @@ function mergeOptions(base: CallOptions | undefined, extra: CallOptions | undefi
  * too, except a cancel, which stays an AbortError.
  */
 export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): ModelCall {
-  const { catalog = CATALOG, fetch, maxRetries = 2, maxOutputTokens, providerOptions, onUsage } = options;
-  const { info, driver, apiKey, model } = prepare(choice, catalog);
+  const { catalog = CATALOG, fetch, maxRetries = 2, maxOutputTokens, providerOptions, onUsage, messages } = options;
+  const { info, driver, apiKey, model } = prepare(choice, catalog, messages);
   let languageModel: Promise<LanguageModel> | undefined;
   const load = () => {
     // Built on first use, and built again after a failed load (a flaky chunk download) rather
@@ -142,7 +149,7 @@ export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): 
     });
     return languageModel;
   };
-  const fail = (code: 'cut_off' | 'declined' | 'failed') => plainError(code, info, { model: model.id });
+  const fail = (code: 'cut_off' | 'declined' | 'failed') => plainError(code, info, { model: model.id, messages });
   return async (prompt, { signal } = {}) => {
     try {
       const { text, finishReason, usage } = await generateText({
@@ -168,7 +175,7 @@ export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): 
       // Cancelled while a failure was arriving: still a cancel, and never the raw SDK error,
       // which carries the service's response body (it can quote the key).
       if (signal?.aborted) throw new DOMException('The call was cancelled.', 'AbortError');
-      throw toModelCallError(error, info, { model: model.id });
+      throw toModelCallError(error, info, { model: model.id, messages });
     }
   };
 }

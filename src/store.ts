@@ -20,6 +20,7 @@
 import type { DataProvider } from '@zodal/store';
 import { createLocalStorageProvider } from '@zodal/store-localstorage';
 import { CATALOG, servicesOf } from './catalog';
+import { DEFAULT_MESSAGES } from './messages';
 import { byokDefaults, byokSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
 import { makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
 
@@ -81,7 +82,7 @@ export const DEFAULT_NAMESPACE = 'byok';
 const VALUES_ID = 'byok';
 
 /** What the own store says about where keys are kept, when it keeps them in this browser. */
-export const IN_THIS_BROWSER = 'Kept in this browser, on this device. Anyone using this browser profile, and any other page of this site, can read it.';
+export const IN_THIS_BROWSER = DEFAULT_MESSAGES['store.in_this_browser'];
 
 async function getOrUndefined<T>(provider: DataProvider<T>, id: string): Promise<T | undefined> {
   try {

@@ -7,7 +7,8 @@
  */
 export * from './types';
 export * from './catalog';
-export { SENTENCES, plainError, codeFor } from './errors';
+export { SENTENCES, plainError, sentenceFor, codeFor } from './errors';
+export * from './messages';
 export * from './schema';
 export {
   adoptKeys,
