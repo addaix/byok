@@ -7,31 +7,43 @@
  * few known words of its body (read, never shown). Mapping an AI SDK error to a code is in
  * `call.ts` (`toModelCallError`), the one module that imports the SDK.
  */
+import { DEFAULT_MESSAGES, resolveMessages, say, type MessagesInput } from './messages';
 import { ModelCallError, type ModelCallErrorCode, type ServiceInfo } from './types';
 
-/** The sentence for each code; `{name}` is the service's name, `{model}` the model id. */
+/** The English sentence for each code; `{name}` is the service's name, `{model}` the model id. */
 export const SENTENCES: Readonly<Record<ModelCallErrorCode, string>> = {
-  no_key: 'No {name} key is set. Add yours in Settings.',
-  bad_key: '{name} refused the key. Check it in Settings, or paste a new one.',
-  no_credit: '{name} says the account behind this key has no credit left. Add credit in your {name} account, then try again.',
-  rate_limit: '{name} is limiting how fast this key can be used. Wait a minute, then try again.',
-  model: '{name} does not offer the model "{model}" to this key. Pick another model in Settings.',
-  busy: '{name} is busy or failing at the moment. Try again in a few minutes.',
-  network: 'Could not reach {name}. Check your connection, then try again.',
-  cut_off: 'The reply from {name} was cut off before it finished, so it was not used.',
-  declined: '{name} declined to answer this request.',
-  failed: 'The call to {name} failed.',
+  no_key: DEFAULT_MESSAGES['error.no_key'],
+  bad_key: DEFAULT_MESSAGES['error.bad_key'],
+  no_credit: DEFAULT_MESSAGES['error.no_credit'],
+  rate_limit: DEFAULT_MESSAGES['error.rate_limit'],
+  model: DEFAULT_MESSAGES['error.model'],
+  busy: DEFAULT_MESSAGES['error.busy'],
+  network: DEFAULT_MESSAGES['error.network'],
+  cut_off: DEFAULT_MESSAGES['error.cut_off'],
+  declined: DEFAULT_MESSAGES['error.declined'],
+  failed: DEFAULT_MESSAGES['error.failed'],
 };
 
+interface SentenceOptions {
+  model?: string;
+  status?: number;
+  /** The host's words, over the English (see `DEFAULT_MESSAGES`). */
+  messages?: MessagesInput;
+}
+
+/**
+ * The sentence for a code, in the host's words when `messages` is given. For a host that maps
+ * `ModelCallError.code` to its own text, and for `plainError`.
+ */
+export function sentenceFor(code: ModelCallErrorCode, info: Pick<ServiceInfo, 'name'>, { model = '', status, messages }: SentenceOptions = {}): string {
+  const words = resolveMessages(messages);
+  const sentence = say(words, `error.${code}`, { name: info.name, model });
+  return code === 'failed' && status ? say(words, 'error.answered', { sentence, status }) : sentence;
+}
+
 /** The error for a code, as its fixed sentence. */
-export function plainError(
-  code: ModelCallErrorCode,
-  info: Pick<ServiceInfo, 'name'>,
-  { model = '', status }: { model?: string; status?: number } = {},
-): ModelCallError {
-  const sentence = SENTENCES[code].replaceAll('{name}', info.name).replaceAll('{model}', model);
-  const withStatus = code === 'failed' && status ? `${sentence} It answered ${status}.` : sentence;
-  return new ModelCallError(code, withStatus, status);
+export function plainError(code: ModelCallErrorCode, info: Pick<ServiceInfo, 'name'>, options: SentenceOptions = {}): ModelCallError {
+  return new ModelCallError(code, sentenceFor(code, info, options), options.status);
 }
 
 /** Which code an HTTP status and response body mean. The body is read for a few known words only. */

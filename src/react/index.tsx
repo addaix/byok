@@ -17,7 +17,8 @@
 import * as React from 'react';
 import { modelChoice, serviceInfo, servicesOf } from '../catalog';
 import { priceLine } from '../estimate';
-import { createByokStore, type ByokStore, type ByokView } from '../store';
+import { resolveMessages, say, type MessagesInput } from '../messages';
+import { createByokStore, IN_THIS_BROWSER, type ByokStore, type ByokView } from '../store';
 import type { Catalog, SecretRef, ServiceId, ServiceInfo } from '../types';
 
 export interface ByokButtonProps {
@@ -73,8 +74,8 @@ export function DefaultButton({ onPress, children, variant, label }: ByokButtonP
   );
 }
 
-/** "an Anthropic key", "a Google key". */
-const an = (name: string) => (/^[aeiou]/i.test(name) ? 'an' : 'a');
+/** The article before a service's name in English: "an Anthropic key", "a Google key". */
+const an = (name: string) => (/^[aeiou]/i.test(name) ? 'key.article_an' : 'key.article_a');
 
 export interface KeyFieldProps {
   service: ServiceInfo;
@@ -85,6 +86,8 @@ export interface KeyFieldProps {
   onForget: () => unknown;
   /** The field's label (default "Your <service> key"). */
   label?: string;
+  /** The host's words, over the English (`DEFAULT_MESSAGES`): the labels, buttons and sentences. */
+  messages?: MessagesInput;
   /** The input's id (default "byok-key"). */
   id?: string;
   /**
@@ -100,7 +103,9 @@ export interface KeyFieldProps {
   Button?: React.ComponentType<ByokButtonProps>;
 }
 
-export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-key', where, sentWhen = 'when you use it', Button = DefaultButton }: KeyFieldProps) {
+export function KeyField({ service, keyRef, onSave, onForget, label, messages, id = 'byok-key', where, sentWhen, Button = DefaultButton }: KeyFieldProps) {
+  const words = resolveMessages(messages);
+  const name = service.name;
   const input = React.useRef<HTMLInputElement>(null);
   const masked = React.useRef<HTMLSpanElement>(null);
   const busy = React.useRef(false); // one guard for Save and Enter
@@ -126,7 +131,7 @@ export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-
     if (busy.current) return;
     const typed = input.current?.value ?? '';
     if (!typed.trim()) {
-      setProblem('Paste your key first.');
+      setProblem(words['key.paste_first']);
       input.current?.focus();
       return;
     }
@@ -139,12 +144,12 @@ export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-
       setReplacing(false);
       focusNext.current = 'masked';
     } catch {
-      setProblem('Could not save the key. It is still in the field; try again.');
+      setProblem(words['key.save_failed']);
     } finally {
       busy.current = false;
     }
   };
-  const sentTo = `Sent only to ${service.name}, ${sentWhen}.`;
+  const sentTo = say(words, 'key.sent_to', { name, when: sentWhen ?? words['key.sent_when'] });
   const whereLine = <p className="byok-help">{where ? `${where} ${sentTo}` : sentTo}</p>;
   const alert = problem ? (
     <p role="alert" className="byok-error">
@@ -153,7 +158,7 @@ export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-
   ) : null;
   return (
     <div className="byok-field byok-key-field">
-      <label htmlFor={id}>{label ?? `Your ${service.name} key`}</label>
+      <label htmlFor={id}>{label ?? say(words, 'key.label', { name })}</label>
       {editing ? (
         <>
           <div className="byok-row">
@@ -181,7 +186,7 @@ export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-
               }}
             />
             <Button variant={empty ? 'secondary' : 'primary'} onPress={save}>
-              Save key
+              {words['key.save']}
             </Button>
             {replacing && (
               <Button
@@ -191,7 +196,7 @@ export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-
                   focusNext.current = 'masked';
                 }}
               >
-                Keep the saved key
+                {words['key.keep']}
               </Button>
             )}
           </div>
@@ -199,7 +204,7 @@ export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-
           {whereLine}
           <p className="byok-help">
             <a href={service.keyUrl} target="_blank" rel="noopener noreferrer">
-              Get {an(service.name)} {service.name} key
+              {say(words, 'key.get', { article: words[an(name)], name })}
             </a>
           </p>
         </>
@@ -216,17 +221,17 @@ export function KeyField({ service, keyRef, onSave, onForget, label, id = 'byok-
                 focusNext.current = 'input';
               }}
             >
-              Replace
+              {words['key.replace']}
             </Button>
             <Button
               variant="danger"
-              label={`Forget this ${service.name} key`}
+              label={say(words, 'key.forget_label', { name })}
               onPress={() => {
                 focusNext.current = 'input';
                 return onForget();
               }}
             >
-              Forget this key
+              {words['key.forget']}
             </Button>
           </div>
           {whereLine}
@@ -243,23 +248,26 @@ export interface OtherKeysProps {
   /** The service chosen now (its key is in the `KeyField`, not here). */
   chosen: ServiceId;
   onForget: (service: ServiceId) => unknown;
+  /** The host's words, over the English (`DEFAULT_MESSAGES`). */
+  messages?: MessagesInput;
   Button?: React.ComponentType<ByokButtonProps>;
 }
 
 /** Keys of the services not chosen now, still stored: each with its own Forget. */
-export function OtherKeys({ services, keys, chosen, onForget, Button = DefaultButton }: OtherKeysProps) {
+export function OtherKeys({ services, keys, chosen, onForget, messages, Button = DefaultButton }: OtherKeysProps) {
+  const words = resolveMessages(messages);
   const others = services.filter((s) => s.id !== chosen && keys?.[s.id]?.isSet);
   if (!others.length) return null;
   return (
     <div className="byok-field">
-      <span className="byok-label">Other keys kept here</span>
+      <span className="byok-label">{words['other.title']}</span>
       {others.map((s) => (
         <div key={s.id} className="byok-row">
           <span>
-            {s.name} key <span className="byok-masked">{keys![s.id]!.masked}</span>
+            {say(words, 'other.item', { name: s.name })} <span className="byok-masked">{keys![s.id]!.masked}</span>
           </span>
-          <Button variant="danger" onPress={() => onForget(s.id)} label={`Forget this ${s.name} key`}>
-            Forget this key
+          <Button variant="danger" onPress={() => onForget(s.id)} label={say(words, 'key.forget_label', { name: s.name })}>
+            {words['key.forget']}
           </Button>
         </div>
       ))}
@@ -278,12 +286,15 @@ export interface ByokPanelProps {
   Button?: React.ComponentType<ByokButtonProps>;
   /** How long Undo is offered after Forget (default `UNDO_MS`). */
   undoMs?: number;
+  /** The host's words, over the English (`DEFAULT_MESSAGES`): every label, button and sentence of the panel. */
+  messages?: MessagesInput;
 }
 
 type Loaded = { status: 'loading' } | { status: 'error' } | { status: 'ready'; view: ByokView };
 
 /** byok's own settings panel: which service, which model, and the keys. */
-export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UNDO_MS }: ByokPanelProps) {
+export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UNDO_MS, messages }: ByokPanelProps) {
+  const words = resolveMessages(messages);
   // Keyed on the catalog's contents, so an inline catalog literal does not make a new store (and a
   // reload) on every render, while a changed catalog does. A passed `store` must stay the same object.
   const catalogKey = catalog ? JSON.stringify(catalog) : '';
@@ -316,15 +327,15 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
   }, [undo, undoMs, endUndo]);
   React.useEffect(() => () => void (held.current = ''), []);
 
-  if (loaded.status === 'loading') return <p className="byok-help" aria-busy="true">Loading the AI settings…</p>;
+  if (loaded.status === 'loading') return <p className="byok-help" aria-busy="true">{words['panel.loading']}</p>;
   if (loaded.status === 'error') {
     return (
       <div className="byok-panel">
         <p role="alert" className="byok-error">
-          Could not read the AI settings.
+          {words['panel.load_failed']}
         </p>
         <Button variant="secondary" onPress={reload}>
-          Try again
+          {words['panel.try_again']}
         </Button>
       </div>
     );
@@ -351,21 +362,21 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
     try {
       held.current = await own.revealKey(service); // kept only while Undo is offered
       await own.forgetKey(service);
-      setNote(`Forgot the ${name} key.`);
+      setNote(say(words, 'panel.forgot', { name }));
       setUndo({ service, name });
     } catch {
       held.current = '';
-      setProblem(`Could not forget the ${name} key. Try again.`);
+      setProblem(say(words, 'panel.forget_failed', { name }));
     }
     await reload();
   };
   const modelValue = model.id === chosen.models[0]!.id ? '' : model.id;
-  const modelHelp = [model.note && `${model.note.replace(/\.$/, '')}.`, priceLine(model)].filter(Boolean).join(' ');
+  const modelHelp = [model.note && `${model.note.replace(/\.$/, '')}.`, priceLine(model, messages)].filter(Boolean).join(' ');
 
   return (
     <div className="byok-panel">
       <div className="byok-field">
-        <label htmlFor="byok-service">AI service</label>
+        <label htmlFor="byok-service">{words['panel.service']}</label>
         <select
           id="byok-service"
           className="byok-select"
@@ -374,7 +385,7 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
             const service = e.target.value as ServiceId;
             endUndo();
             setNote('');
-            void change({ 'text.service': service, 'text.model': '' }, () => own.save({ 'text.service': service, 'text.model': '' }), 'Could not save the AI service.');
+            void change({ 'text.service': service, 'text.model': '' }, () => own.save({ 'text.service': service, 'text.model': '' }), words['panel.service_save_failed']);
           }}
         >
           {services.map((s) => (
@@ -385,21 +396,21 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
         </select>
       </div>
       <div className="byok-field">
-        <label htmlFor="byok-model">Model</label>
+        <label htmlFor="byok-model">{words['panel.model']}</label>
         <select
           id="byok-model"
           className="byok-select"
           value={modelValue}
           onChange={(e) => {
             const next = e.target.value;
-            void change({ 'text.model': next }, () => own.save({ 'text.model': next }), 'Could not save the model.');
+            void change({ 'text.model': next }, () => own.save({ 'text.model': next }), words['panel.model_save_failed']);
           }}
         >
           {!chosen.models.some((m) => m.id === model.id) && <option value={model.id}>{model.label}</option>}
           {chosen.models.map((m, i) => (
             <option key={m.id} value={i === 0 ? '' : m.id}>
               {m.label}
-              {i === 0 ? ' (default)' : ''}
+              {i === 0 ? words['panel.default_suffix'] : ''}
             </option>
           ))}
         </select>
@@ -409,17 +420,18 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
         key={chosen.id}
         service={chosen}
         keyRef={keys[chosen.id] ?? null}
-        where={own.where}
+        where={own.where === IN_THIS_BROWSER ? words['store.in_this_browser'] : own.where}
+        messages={messages}
         Button={Button}
         onSave={async (key) => {
           await own.setKey(chosen.id, key);
           endUndo(); // an Undo now would put an older key back over this one
           await reload();
-          setNote(`Saved the ${chosen.name} key.`);
+          setNote(say(words, 'panel.saved', { name: chosen.name }));
         }}
         onForget={() => forget(chosen.id)}
       />
-      <OtherKeys services={services} keys={keys} chosen={chosen.id} onForget={forget} Button={Button} />
+      <OtherKeys services={services} keys={keys} chosen={chosen.id} onForget={forget} messages={messages} Button={Button} />
       {problem && (
         <p role="alert" className="byok-error">
           {problem}
@@ -432,21 +444,21 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
             {' '}
             <Button
               variant="link"
-              label={`Undo forgetting the ${undo.name} key`}
+              label={say(words, 'panel.undo_label', { name: undo.name })}
               onPress={async () => {
                 const { service, name } = undo;
                 const key = held.current;
                 endUndo();
                 try {
                   if (key) await own.setKey(service, key);
-                  setNote(`Restored the ${name} key.`);
+                  setNote(say(words, 'panel.restored', { name }));
                 } catch {
-                  setProblem(`Could not restore the ${name} key.`);
+                  setProblem(say(words, 'panel.restore_failed', { name }));
                 }
                 await reload();
               }}
             >
-              Undo
+              {words['panel.undo']}
             </Button>
           </>
         )}

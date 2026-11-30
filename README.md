@@ -92,6 +92,23 @@ const { languageModel, providerOptions, service, model } = await resolveModel(se
 // streamText({ model: languageModel, providerOptions, tools, ... }); map failures with toModelCallError(e, service, { model: model.id })
 ```
 
+## Another language
+
+Every word byok shows lives in one typed record, `DEFAULT_MESSAGES` (English). Pass `messages`, any subset, to `ByokPanel`, `KeyField`, `OtherKeys`, `modelCall` / `makeModelCall` and the wording helpers (`formatCost`, `sentWords`, `priceLine`); keys you leave out stay English. Type your translation as `Messages` and a missing key is a type error. A sentence may use `{name}`, `{model}` and the other placeholders its English default shows.
+
+```tsx
+import { DEFAULT_MESSAGES, sentenceFor, type Messages } from 'byok';
+const fr = { 'panel.service': 'Service IA', 'key.save': 'Enregistrer la clé' /* … every key of DEFAULT_MESSAGES */ } satisfies Messages;
+// `satisfies Messages` flags a missing or misspelt key. Spreading DEFAULT_MESSAGES first instead
+// means "English for what I have not translated yet" (and silences that check).
+
+<ByokPanel store={store} messages={fr} />
+const ask = await makeModelCall(settings, { messages: fr });   // error sentences in French
+sentenceFor('no_credit', { name: 'OpenAI' }, { messages: fr }); // or map ModelCallError.code yourself
+```
+
+Model labels and notes come from your `catalog`, so pass a translated one for those. `formatCost` now takes a second argument, so write `.map((c) => formatCost(c))`, not `.map(formatCost)`. Where a key is kept is the store's `where` (the own store's default text is `store.in_this_browser`). Numbers still use English grouping (`81,000`).
+
 ## Entries
 
 | Import | Holds | Needs |
