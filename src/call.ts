@@ -14,7 +14,7 @@
 import { APICallError, generateText, RetryError, type LanguageModel } from 'ai';
 import { CATALOG, modelChoice, serviceInfo } from './catalog';
 import { codeFor, plainError } from './errors';
-import type { MessagesInput } from './messages';
+import { resolveMessages, type MessagesInput } from './messages';
 import type { ByokSettings } from './store';
 import { anthropic } from './services/anthropic';
 import { google } from './services/google';
@@ -174,7 +174,7 @@ export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): 
       if (isAbort(error)) throw error;
       // Cancelled while a failure was arriving: still a cancel, and never the raw SDK error,
       // which carries the service's response body (it can quote the key).
-      if (signal?.aborted) throw new DOMException('The call was cancelled.', 'AbortError');
+      if (signal?.aborted) throw new DOMException(resolveMessages(messages)['call.cancelled'], 'AbortError');
       throw toModelCallError(error, info, { model: model.id, messages });
     }
   };

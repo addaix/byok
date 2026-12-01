@@ -152,7 +152,11 @@ export function KeyField({ service, keyRef, onSave, onForget, label, messages, i
   const sentTo = say(words, 'key.sent_to', { name, when: sentWhen ?? words['key.sent_when'] });
   // the own store's English `where` is in the host's words here too (a host wiring KeyField itself)
   const shownWhere = where === IN_THIS_BROWSER ? words['store.in_this_browser'] : where;
-  const whereLine = <p className="byok-help">{shownWhere ? `${shownWhere} ${sentTo}` : sentTo}</p>;
+  const whereLine = (
+    <p className="byok-help">
+      {shownWhere ? say(words, 'key.where_sent', { where: shownWhere, sent: sentTo }) : sentTo}
+    </p>
+  );
   const alert = problem ? (
     <p role="alert" className="byok-error">
       {problem}
@@ -206,7 +210,7 @@ export function KeyField({ service, keyRef, onSave, onForget, label, messages, i
           {whereLine}
           <p className="byok-help">
             <a href={service.keyUrl} target="_blank" rel="noopener noreferrer">
-              {say(words, 'key.get', { article: words[an(name)], name })}
+              {say(words, 'key.get', { article: service.article ?? words[an(name)], name })}
             </a>
           </p>
         </>

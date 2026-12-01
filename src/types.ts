@@ -36,6 +36,11 @@ export interface ServiceInfo {
   keyUrl: string;
   /** What a key looks like, as a placeholder (never a real key). */
   keyPlaceholder: string;
+  /**
+   * The article before the name in "Get {article} {name} key" ("an" for "xAI"). Left out, a
+   * vowel rule picks the English one; a host in another language sets it per service.
+   */
+  article?: string;
   /** A short curated list, most capable first. The first is the default. */
   models: readonly ModelChoice[];
   /**

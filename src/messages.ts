@@ -41,6 +41,8 @@ const ENGLISH = {
   'key.masked': '•••• (set)',
   'key.sent_when': 'when you use it',
   'key.sent_to': 'Sent only to {name}, {when}.',
+  // Where the key is kept, then where it is sent: one template, so another language can order them
+  'key.where_sent': '{where} {sent}',
   'key.get': 'Get {article} {name} key',
   'key.article_a': 'a',
   'key.article_an': 'an',
@@ -50,6 +52,8 @@ const ENGLISH = {
   // Where a key is kept (the own store's default; pass `where` to the store to replace it)
   'store.in_this_browser':
     'Kept in this browser, on this device. Anyone using this browser profile, and any other page of this site, can read it.',
+  // The message of the AbortError a cancelled call throws
+  'call.cancelled': 'The call was cancelled.',
   // Error sentences, one per `ModelCallError.code`
   'error.no_key': 'No {name} key is set. Add yours in Settings.',
   'error.bad_key': '{name} refused the key. Check it in Settings, or paste a new one.',
