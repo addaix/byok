@@ -81,10 +81,14 @@ export function serviceInfo(service: ServiceId, catalog: Catalog = CATALOG): Ser
   return info;
 }
 
+/** The start of the keys of the services byok knows (OpenAI and Anthropic `sk-`, Google `AIza`). */
+const LOOKS_LIKE_A_KEY = /^(sk-|AIza)/;
+
 /**
  * The model a setting names, or the service's default (its first) when it names none, one listed
- * under another service (a model id left over from another service is never sent), or one not in
- * this service's list when the service takes no custom ids. A custom id carries no price.
+ * under another service (a model id left over from another service is never sent), one that looks
+ * like an API key (pasted in the wrong field), or one not in this service's list when the service
+ * takes no custom ids. A custom id carries no price.
  */
 export function modelChoice(service: ServiceId, model: string, catalog: Catalog = CATALOG): ModelChoice {
   const info = serviceInfo(service, catalog);
@@ -92,6 +96,8 @@ export function modelChoice(service: ServiceId, model: string, catalog: Catalog 
   if (listed) return listed;
   const id = model.trim();
   const elsewhere = Object.values(catalog).some((s) => s && s.id !== service && s.models.some((m) => m.id === id));
-  if (info.customModels && id && !elsewhere) return { id, label: id, note: '', price: null };
+  // an id that looks like an API key was pasted in the wrong field: it is never a model (it would
+  // be echoed in an error, shown as an option and sent in the request)
+  if (info.customModels && id && !elsewhere && !LOOKS_LIKE_A_KEY.test(id)) return { id, label: id, note: '', price: null };
   return info.models[0]!;
 }

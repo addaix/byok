@@ -150,7 +150,9 @@ export function KeyField({ service, keyRef, onSave, onForget, label, messages, i
     }
   };
   const sentTo = say(words, 'key.sent_to', { name, when: sentWhen ?? words['key.sent_when'] });
-  const whereLine = <p className="byok-help">{where ? `${where} ${sentTo}` : sentTo}</p>;
+  // the own store's English `where` is in the host's words here too (a host wiring KeyField itself)
+  const shownWhere = where === IN_THIS_BROWSER ? words['store.in_this_browser'] : where;
+  const whereLine = <p className="byok-help">{shownWhere ? `${shownWhere} ${sentTo}` : sentTo}</p>;
   const alert = problem ? (
     <p role="alert" className="byok-error">
       {problem}
@@ -212,7 +214,7 @@ export function KeyField({ service, keyRef, onSave, onForget, label, messages, i
         <>
           <div className="byok-row">
             <span className="byok-masked" id={id} ref={masked} tabIndex={-1}>
-              {keyRef?.masked}
+              {words['key.masked']}
             </span>
             <Button
               variant="secondary"
@@ -264,7 +266,7 @@ export function OtherKeys({ services, keys, chosen, onForget, messages, Button =
       {others.map((s) => (
         <div key={s.id} className="byok-row">
           <span>
-            {say(words, 'other.item', { name: s.name })} <span className="byok-masked">{keys![s.id]!.masked}</span>
+            {say(words, 'other.item', { name: s.name })} <span className="byok-masked">{words['key.masked']}</span>
           </span>
           <Button variant="danger" onPress={() => onForget(s.id)} label={say(words, 'key.forget_label', { name: s.name })}>
             {words['key.forget']}
