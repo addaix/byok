@@ -18,6 +18,7 @@
  */
 import { z } from 'zod';
 import { CATALOG, servicesOf } from './catalog';
+import { resolveMessages, say, type MessagesInput } from './messages';
 import type { Catalog, ServiceId } from './types';
 
 /** The setting key of a service's API key, relative to byok's section. */
@@ -38,9 +39,12 @@ const MAX_KEY_LENGTH = 1000;
 
 /**
  * byok's settings schema for a catalog (default: every service byok can call). The first service
- * of the catalog is the default one.
+ * of the catalog is the default one. `messages` (a partial record, merged over the English, the
+ * same one the panel takes) puts the titles and help in the host's words; the service names and
+ * models still come from the catalog, which the host passes translated.
  */
-export function byokSchema({ catalog = CATALOG }: { catalog?: Catalog } = {}) {
+export function byokSchema({ catalog = CATALOG, messages }: { catalog?: Catalog; messages?: MessagesInput } = {}) {
+  const words = resolveMessages(messages);
   const services = servicesOf(catalog);
   if (!services.length) throw new Error('byok: the catalog offers no service');
   const enumLabels = Object.fromEntries(services.map((id) => [id, catalog[id]!.name]));
@@ -51,19 +55,19 @@ export function byokSchema({ catalog = CATALOG }: { catalog?: Catalog } = {}) {
         .string()
         .max(MAX_KEY_LENGTH)
         .default('')
-        .meta({ secret: true, title: `Your ${catalog[id]!.name} key`, order: 20 + i, facets: ['keys'], service: id }),
+        .meta({ secret: true, title: say(words, 'key.label', { name: catalog[id]!.name }), order: 20 + i, facets: ['keys'], service: id }),
     ]),
   );
   return z.object({
     'text.service': z
       .enum(services as [ServiceId, ...ServiceId[]])
       .default(services[0]!)
-      .meta({ title: 'AI service', enumLabels, order: 10, facets: ['text'] }),
+      .meta({ title: words['panel.service'], enumLabels, order: 10, facets: ['text'] }),
     'text.model': z
       .string()
       .max(200)
       .default('')
-      .meta({ title: 'Model', description: "Empty means the service's default model.", order: 11, facets: ['text'] }),
+      .meta({ title: words['panel.model'], description: words['schema.model_help'], order: 11, facets: ['text'] }),
     ...keyFields,
   });
 }

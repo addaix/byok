@@ -27,6 +27,7 @@ const ENGLISH = {
   'panel.restore_failed': 'Could not restore the {name} key.',
   'panel.undo': 'Undo',
   'panel.undo_label': 'Undo forgetting the {name} key',
+  'schema.model_help': "Empty means the service's default model.",
   // A key field
   'key.label': 'Your {name} key',
   'key.paste_first': 'Paste your key first.',

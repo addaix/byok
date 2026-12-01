@@ -107,7 +107,7 @@ const ask = await makeModelCall(settings, { messages: fr });   // error sentence
 sentenceFor('no_credit', { name: 'OpenAI' }, { messages: fr }); // or map ModelCallError.code yourself
 ```
 
-Model labels and notes come from your `catalog`, so pass a translated one for those. `formatCost` now takes a second argument, so write `.map((c) => formatCost(c))`, not `.map(formatCost)`. Where a key is kept is the store's `where` (the own store's default text is `store.in_this_browser`). Numbers still use English grouping (`81,000`).
+A host that mounts the schema passes the same record, `byokSchema({ messages: fr })`, so the titles and help of its settings form are in the host's words too. Model labels and notes come from your `catalog`, so pass a translated one for those. `formatCost` now takes a second argument, so write `.map((c) => formatCost(c))`, not `.map(formatCost)`. Where a key is kept is the store's `where` (the own store's default text is `store.in_this_browser`). Numbers still use English grouping (`81,000`).
 
 ## Entries
 

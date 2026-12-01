@@ -21,6 +21,23 @@ describe('byokSchema', () => {
     expect(byokDefaults()).toEqual({ 'text.service': 'anthropic', 'text.model': '' });
   });
 
+  it('puts its titles and help in the words of the host, the English where the host says nothing', () => {
+    const meta = (schema: ReturnType<typeof byokSchema>, key: string) => (schema.shape as Record<string, z.ZodType>)[key]!.meta() as Record<string, unknown>;
+    const english = byokSchema();
+    expect(meta(english, 'text.service').title).toBe('AI service');
+    expect(meta(english, 'text.model').description).toBe("Empty means the service's default model.");
+    expect(meta(english, 'keys.openai').title).toBe('Your OpenAI key');
+    const danish = byokSchema({
+      messages: { 'panel.service': 'AI-tjeneste', 'key.label': 'Din {name}-nøgle', 'schema.model_help': 'Tom betyder tjenestens standardmodel.' },
+    });
+    expect(meta(danish, 'text.service').title).toBe('AI-tjeneste');
+    expect(meta(danish, 'text.model').title).toBe('Model'); // left out: stays English
+    expect(meta(danish, 'text.model').description).toBe('Tom betyder tjenestens standardmodel.');
+    expect(meta(danish, 'keys.openai').title).toBe('Din OpenAI-nøgle');
+    expect(Object.keys(danish.shape)).toEqual(Object.keys(english.shape)); // the same fields and defaults
+    expect(byokDefaults()).toEqual({ 'text.service': 'anthropic', 'text.model': '' });
+  });
+
   it('follows the catalog: its services, its first service as the default', () => {
     const schema = byokSchema({ catalog: { openai: OPENAI } });
     expect(Object.keys(schema.shape)).toEqual(['text.service', 'text.model', 'keys.openai']);
