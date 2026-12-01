@@ -45,23 +45,45 @@ export function estimate(usage: Usage, model: Pick<ModelChoice, 'price'>): Figur
   return { words, cost: costOf(usage, model) };
 }
 
-/** Words to the nearest thousand, as written: "92,000" (no false precision). */
-export function roundWords(words: number): string {
-  return (Math.round(words / 1000) * 1000).toLocaleString('en-US');
+/**
+ * How numbers are written: a BCP 47 locale ("fr-FR", "de-DE"). Left out, English ("en-US"), never
+ * the machine's (a page must say the same thing wherever it runs). An object, so that
+ * `.map(formatDollars)` (which passes an index as the second argument) still works.
+ */
+export interface NumberOptions {
+  locale?: string;
 }
 
-/** Dollars to two significant figures: "$0.48", "$2.3", "$13", "$0.012". */
-export function formatDollars(dollars: number): string {
-  if (!(dollars > 0)) return '$0';
+const DEFAULT_LOCALE = 'en-US';
+
+/** `.map(roundWords)` passes an index where the options go: only an object is options. */
+const localeOf = (options: NumberOptions | number | undefined): string =>
+  (typeof options === 'object' && options?.locale) || DEFAULT_LOCALE;
+
+/** Words to the nearest thousand, as written: "92,000" (no false precision). */
+export function roundWords(words: number, options?: NumberOptions | number): string {
+  return (Math.round(words / 1000) * 1000).toLocaleString(localeOf(options));
+}
+
+/** Dollars to two significant figures, in the locale's way: "$0.48", "$2.3", "$13", "$0.012"; "0,48 $US" in French. */
+export function formatDollars(dollars: number, options?: NumberOptions | number): string {
+  const locale = localeOf(options);
+  const money = (digits: number, amount: number) =>
+    new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(amount);
+  if (!(dollars > 0)) return money(0, 0);
   const rounded = Number(dollars.toPrecision(2)); // round first: 9.96 is "$10", not "$10.0"
-  const digits = Math.max(0, 1 - Math.floor(Math.log10(rounded)));
-  return `$${rounded.toFixed(digits)}`;
+  return money(Math.max(0, 1 - Math.floor(Math.log10(rounded))), rounded);
 }
 
 /** A cost as a page says it: "about $0.48", or "cost not estimated" without a price. */
-export function formatCost(cost: number | null, messages?: MessagesInput): string {
+export function formatCost(cost: number | null, messages?: MessagesInput, options: NumberOptions = {}): string {
   const words = resolveMessages(messages);
-  return cost === null ? words['cost.not_estimated'] : say(words, 'cost.about', { amount: formatDollars(cost) });
+  return cost === null ? words['cost.not_estimated'] : say(words, 'cost.about', { amount: formatDollars(cost, options) });
 }
 
 /** After a run: "Sent about 81,000 words (about $0.32)", or "(cost not estimated)" without a price. */
@@ -70,14 +92,17 @@ export function sentWords({
   replyWords,
   model,
   messages,
+  locale,
 }: {
   words: number;
   replyWords: number;
   model: Pick<ModelChoice, 'price'>;
   messages?: MessagesInput;
+  /** How the numbers are written (see `NumberOptions`). */
+  locale?: string;
 }): string {
-  const cost = formatCost(costOf({ inputWords: words, outputWords: replyWords }, model), messages);
-  return say(resolveMessages(messages), 'cost.sent', { words: roundWords(words), cost });
+  const cost = formatCost(costOf({ inputWords: words, outputWords: replyWords }, model), messages, { locale });
+  return say(resolveMessages(messages), 'cost.sent', { words: roundWords(words, { locale }), cost });
 }
 
 /** Words in a text (for "sent about N words"). */
