@@ -97,10 +97,15 @@ const { languageModel, providerOptions, service, model } = await resolveModel(se
 Every word byok shows lives in one typed record, `DEFAULT_MESSAGES` (English). Pass `messages`, any subset, to `ByokPanel`, `KeyField`, `OtherKeys`, `modelCall` / `makeModelCall` and the wording helpers (`formatCost`, `sentWords`, `priceLine`); keys you leave out stay English. Type your translation as `Messages` and a missing key is a type error. A sentence may use `{name}`, `{model}` and the other placeholders its English default shows.
 
 ```tsx
-import { DEFAULT_MESSAGES, sentenceFor, type Messages } from 'byok';
+import { checkMessages, DEFAULT_MESSAGES, sentenceFor, type Messages } from 'byok';
+import { makeModelCall } from 'byok/call';
+import { ByokPanel } from 'byok/react';
 const fr = { 'panel.service': 'Service IA', 'key.save': 'Enregistrer la clé' /* … every key of DEFAULT_MESSAGES */ } satisfies Messages;
 // `satisfies Messages` flags a missing or misspelt key. Spreading DEFAULT_MESSAGES first instead
-// means "English for what I have not translated yet" (and silences that check).
+// means "English for what I have not translated yet": a misspelt key is still flagged, only a
+// missing one is not.
+// A type cannot see the `{placeholders}` of a sentence: `checkMessages(fr)` lists the ones a
+// translation writes that nothing fills (the person would see the braces) and the ones it leaves out.
 
 <ByokPanel store={store} messages={fr} />
 const ask = await makeModelCall(settings, { messages: fr });   // error sentences in French

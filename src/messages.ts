@@ -37,6 +37,8 @@ const ENGLISH = {
   'key.replace': 'Replace',
   'key.forget': 'Forget this key',
   'key.forget_label': 'Forget this {name} key',
+  // What a saved key shows in place of itself: never the key, never a backend's own mask
+  'key.masked': '•••• (set)',
   'key.sent_when': 'when you use it',
   'key.sent_to': 'Sent only to {name}, {when}.',
   'key.get': 'Get {article} {name} key',
@@ -82,6 +84,35 @@ export function resolveMessages(messages?: MessagesInput): Messages {
   const merged: Record<string, string> = { ...DEFAULT_MESSAGES };
   for (const [key, value] of Object.entries(messages)) if (typeof value === 'string') merged[key] = value;
   return merged as unknown as Messages;
+}
+
+/** A translation's trouble with one sentence: placeholders the English does not have, and the English's that it leaves out. */
+export interface MessageProblem {
+  key: MessageKey;
+  unknown: string[];
+  missing: string[];
+}
+
+const placeholdersOf = (text: string): string[] => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!))];
+
+/**
+ * Check a (partial) translation against the English: for each sentence it has, the
+ * `{placeholders}` it writes that the English never fills (the person would see the braces) and
+ * those of the English it leaves out. `[]` means nothing to look at. A type cannot say this, so run
+ * it in a test of the translation.
+ */
+export function checkMessages(messages: MessagesInput): MessageProblem[] {
+  const problems: MessageProblem[] = [];
+  for (const key of Object.keys(DEFAULT_MESSAGES) as MessageKey[]) {
+    const text = messages[key];
+    if (typeof text !== 'string') continue;
+    const english = placeholdersOf(DEFAULT_MESSAGES[key]);
+    const written = placeholdersOf(text);
+    const unknown = written.filter((p) => !english.includes(p));
+    const missing = english.filter((p) => !written.includes(p));
+    if (unknown.length || missing.length) problems.push({ key, unknown, missing });
+  }
+  return problems;
 }
 
 /** A sentence with its `{placeholders}` filled; one with no value given is left as written. */
