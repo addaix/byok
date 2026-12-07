@@ -1,9 +1,9 @@
 /**
  * The model call: turns "which service, which model, whose key" into a function, called from the
- * page straight to that service. Entry `byok/call`.
+ * page straight to that service. Entry `@addaix/byok/call`.
  *
  * This is the only module that imports the AI SDK (`ai`; each `@ai-sdk/*` client is loaded by its
- * driver when a call is built). A page that imports this entry lazily (`await import('byok/call')`)
+ * driver when a call is built). A page that imports this entry lazily (`await import('@addaix/byok/call')`)
  * keeps the SDK out of its first download; everything a settings page needs is in `byok`.
  *
  * The key read from the settings is sent to its own service and nowhere else: one driver per

@@ -12,14 +12,14 @@ It gives you four things such apps usually write themselves:
 - **A key field** (React) that keeps the key out of DOM attributes, the page's HTML and React state, and asks password managers not to save it ([the tests](test/react.test.tsx)).
 
 ```bash
-npm install byok zod ai
+npm install @addaix/byok zod ai
 ```
 
 ## Quick start
 
 ```ts
-import { createByokStore } from 'byok';
-import { makeModelCall } from 'byok/call';
+import { createByokStore } from '@addaix/byok';
+import { makeModelCall } from '@addaix/byok/call';
 
 const settings = createByokStore();            // kept in this browser
 await settings.setKey('anthropic', pastedKey); // from your key field
@@ -29,12 +29,12 @@ const ask = await makeModelCall(settings);
 const answer = await ask('Summarise this in one line: ...');
 ```
 
-`byok/call` is the only entry that loads the AI SDK; import it lazily (`await import('byok/call')`) to keep the SDK out of your first download.
+`@addaix/byok/call` is the only entry that loads the AI SDK; import it lazily (`await import('@addaix/byok/call')`) to keep the SDK out of your first download.
 
 A settings panel, if your app has none:
 
 ```tsx
-import { ByokPanel } from 'byok/react';
+import { ByokPanel } from '@addaix/byok/react';
 
 <ByokPanel />  // service, model and its price, the key, other keys, Undo after Forget
 ```
@@ -46,7 +46,7 @@ Each service's default model is the first in its list, the most capable, which i
 Every failure is a `ModelCallError` with a `code` and one fixed sentence: `no_key`, `bad_key`, `no_credit`, `rate_limit`, `model`, `busy`, `network`, `cut_off`, `declined`, `failed`. The service's own error text is never passed on, because some services quote part of the key in it. A missing key fails at once, before any request. A cancelled call (`signal`) is an `AbortError`. `FATAL_CODES` are the ones after which retrying with the same settings cannot help. `isModelCallError(e)` checks by name and code, for code that may see two copies of byok.
 
 ```ts
-import { isModelCallError } from 'byok';
+import { isModelCallError } from '@addaix/byok';
 
 try {
   await ask(prompt, { signal });
@@ -60,7 +60,7 @@ try {
 byok does the arithmetic and the wording; your app knows the shape of its run.
 
 ```ts
-import { estimate, formatCost, modelChoice } from 'byok';
+import { estimate, formatCost, modelChoice } from '@addaix/byok';
 
 const model = modelChoice('anthropic', '');                       // the service's default
 const figure = estimate({ inputWords: 90_000, outputTokens: 4_000 }, model);
@@ -87,7 +87,7 @@ Anthropic, OpenAI and Google out of the box (`CATALOG`), each with a short curat
 For streaming or tool calling, take the AI SDK model and call the SDK yourself:
 
 ```ts
-const { resolveModel, toModelCallError } = await import('byok/call');
+const { resolveModel, toModelCallError } = await import('@addaix/byok/call');
 const { languageModel, providerOptions, service, model } = await resolveModel(settings);
 // streamText({ model: languageModel, providerOptions, tools, ... }); map failures with toModelCallError(e, service, { model: model.id })
 ```
@@ -97,9 +97,9 @@ const { languageModel, providerOptions, service, model } = await resolveModel(se
 Every word byok shows lives in one typed record, `DEFAULT_MESSAGES` (English). Pass `messages`, any subset, to `ByokPanel`, `KeyField`, `OtherKeys`, `modelCall` / `makeModelCall` and the wording helpers (`formatCost`, `sentWords`, `priceLine`); keys you leave out stay English. Type your translation as `Messages` and a missing key is a type error. A sentence may use `{name}`, `{model}` and the other placeholders its English default shows.
 
 ```tsx
-import { checkMessages, DEFAULT_MESSAGES, sentenceFor, type Messages } from 'byok';
-import { makeModelCall } from 'byok/call';
-import { ByokPanel } from 'byok/react';
+import { checkMessages, DEFAULT_MESSAGES, sentenceFor, type Messages } from '@addaix/byok';
+import { makeModelCall } from '@addaix/byok/call';
+import { ByokPanel } from '@addaix/byok/react';
 const fr = { 'panel.service': 'Service IA', 'key.save': 'Enregistrer la clé' /* … every key of DEFAULT_MESSAGES */ } satisfies Messages;
 // `satisfies Messages` flags a missing or misspelt key. Spreading DEFAULT_MESSAGES first instead
 // means "English for what I have not translated yet": a misspelt key is still flagged, only a
@@ -118,9 +118,9 @@ Numbers follow a `locale` where you format them (`formatCost(cost, messages, { l
 
 | Import | Holds | Needs |
 |---|---|---|
-| `byok` | schema, catalog, store, estimate, error types | `zod` |
-| `byok/call` | `makeModelCall`, `modelCall`, `resolveModel`, `toModelCallError` | `ai` 7 (each service's client loads on first use) |
-| `byok/react` | `KeyField`, `OtherKeys`, `ByokPanel` | `react` |
+| `@addaix/byok` | schema, catalog, store, estimate, error types | `zod` |
+| `@addaix/byok/call` | `makeModelCall`, `modelCall`, `resolveModel`, `toModelCallError` | `ai` 7 (each service's client loads on first use) |
+| `@addaix/byok/react` | `KeyField`, `OtherKeys`, `ByokPanel` | `react` |
 
 The design record (seams, defaults, what is deliberately not a seam) is [docs/seams.md](docs/seams.md).
 

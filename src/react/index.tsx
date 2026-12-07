@@ -1,5 +1,5 @@
 /**
- * byok's React parts. Entry `byok/react`.
+ * byok's React parts. Entry `@addaix/byok/react`.
  *
  * - `KeyField`: one service's key. Typed into an uncontrolled password field and read once, on
  *   Save (or Enter), through a ref: never in a `value` attribute, the page's HTML, React state or a
