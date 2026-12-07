@@ -31,8 +31,8 @@ The boundaries byok v1 commits to. Later work adds at one of these; it does not 
 
 | Surface | v1 | Would it change the core? |
 |---|---|---|
-| TS library (three entries: `byok`, `byok/call`, `byok/react`; `ai` 7 is an optional peer, needed by `byok/call` only) | built | n/a |
-| React panel / key field | built (`byok/react`) | no: props in, callbacks out; the store is a parameter |
+| TS library (three entries: `@addaix/byok`, `@addaix/byok/call`, `@addaix/byok/react`; `ai` 7 is an optional peer, needed by `@addaix/byok/call` only) | built | n/a |
+| React panel / key field | built (`@addaix/byok/react`) | no: props in, callbacks out; the store is a parameter |
 | Agent skill | not yet | no: every operation has a name a stranger can be told (set a key, pick a model, estimate, call) |
 | CLI / MCP / HTTP | not applicable | byok is a browser component; a server-side twin would hold keys in a vault behind the same `SecretBackend` |
 

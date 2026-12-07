@@ -1,5 +1,5 @@
 /**
- * The entry boundaries: the core entry (`byok`) loads no AI SDK and no React, so a settings page
+ * The entry boundaries: the core entry (`@addaix/byok`) loads no AI SDK and no React, so a settings page
  * and a host's schema can import it for free; only `call.ts` and the drivers import the SDK.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';

@@ -1,6 +1,6 @@
 /**
  * Every word byok shows a person, in one typed record, so a host whose interface is not English
- * can supply its own. Entry `byok` (no React, no AI SDK).
+ * can supply its own. Entry `@addaix/byok` (no React, no AI SDK).
  *
  * `DEFAULT_MESSAGES` is the English record: the keys a translation has, and the placeholders
  * (`{name}`, `{model}`, ...) each sentence may use. A host passes `messages` to `ByokPanel`,
