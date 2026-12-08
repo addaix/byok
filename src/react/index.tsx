@@ -7,6 +7,8 @@
  *   shown masked, with Replace and Forget. The field is emptied whenever the service changes, so a
  *   key typed for one service is never saved as another's.
  * - `OtherKeys`: every other key stored, each with its own Forget.
+ * - `FuelField`: what pays for the AI, when the app offers more than the key: Automatic, each
+ *   source with whether it answers now, and the person's own key.
  * - `ByokPanel`: byok's own settings panel over its own store (the "own" wiring): service, model
  *   with its price, the key, other keys, and Undo for a while after Forget.
  *
@@ -17,6 +19,7 @@
 import * as React from 'react';
 import { modelChoice, serviceInfo, servicesOf } from '../catalog';
 import { priceLine } from '../estimate';
+import { AUTO_FUEL, fuelState, KEY_FUEL, type FuelSource, type FuelStatus } from '../fuel';
 import { resolveMessages, say, type MessagesInput } from '../messages';
 import { createByokStore, IN_THIS_BROWSER, type ByokStore, type ByokView } from '../store';
 import type { Catalog, SecretRef, ServiceId, ServiceInfo } from '../types';
@@ -284,6 +287,76 @@ export function OtherKeys({ services, keys, chosen, onForget, messages, Button =
 /** How long Undo is offered after a key is forgotten, in milliseconds. */
 export const UNDO_MS = 15_000;
 
+export interface FuelFieldProps {
+  /** The app's fuel sources (a store's `fuel`). */
+  sources: readonly FuelSource[];
+  /** The `fuel.source` setting: 'auto', 'key' or a source's id. */
+  value: string;
+  onChange: (value: string) => void | Promise<void>;
+  messages?: MessagesInput;
+  Button?: React.ComponentType<ByokButtonProps>;
+}
+
+/**
+ * What pays for the AI: Automatic, each source with whether it answers now (asked when shown, and
+ * again on "Check again"), and the person's own key. A radio group in a fieldset.
+ */
+export function FuelField({ sources, value, onChange, messages, Button = DefaultButton }: FuelFieldProps) {
+  const words = resolveMessages(messages);
+  const name = `byok-fuel-${React.useId()}`; // two panels on a page are two groups
+  const [statuses, setStatuses] = React.useState<Record<string, FuelStatus>>({});
+  // Keyed on the ids, so a host's inline array does not ask again on every render.
+  const ids = sources.map((s) => s.id).join('\n');
+  const current = React.useRef(sources);
+  current.current = sources;
+  const asked = React.useRef(0); // only the latest check may show its answers
+  const check = React.useCallback(
+    async (fresh: boolean) => {
+      const mine = ++asked.current;
+      const entries = await Promise.all(
+        current.current.map(async (s): Promise<[string, FuelStatus]> => {
+          try {
+            return [s.id, await s.probe({ fresh })];
+          } catch {
+            return [s.id, { ready: false, label: s.id, code: 'no_source' }];
+          }
+        }),
+      );
+      if (mine === asked.current) setStatuses(Object.fromEntries(entries));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ids],
+  );
+  React.useEffect(() => {
+    void check(false);
+    return () => void (asked.current += 1); // answers after unmount are dropped
+  }, [check]);
+  const option = (id: string, label: string, state?: string) => (
+    <label key={id} className="byok-choice">
+      <input type="radio" name={name} value={id} checked={value === id} onChange={() => void onChange(id)} />
+      <span>{label}</span>
+      {state !== undefined && <span className="byok-help"> {state}</span>}
+    </label>
+  );
+  return (
+    <fieldset className="byok-field byok-fuel">
+      <legend>{words['fuel.title']}</legend>
+      <p className="byok-help">{words['fuel.help']}</p>
+      {option(AUTO_FUEL, words['fuel.auto'])}
+      {sources.map((s) => {
+        const status = statuses[s.id];
+        return option(s.id, status?.label ?? s.id, status ? fuelState(status, { messages }) : words['fuel.checking']);
+      })}
+      {option(KEY_FUEL, words['fuel.key'])}
+      <div className="byok-row">
+        <Button variant="secondary" onPress={() => check(true)}>
+          {words['fuel.check']}
+        </Button>
+      </div>
+    </fieldset>
+  );
+}
+
 export interface ByokPanelProps {
   /** Where the settings live (default: byok's own store in this browser, made once). */
   store?: ByokStore;
@@ -298,7 +371,7 @@ export interface ByokPanelProps {
 
 type Loaded = { status: 'loading' } | { status: 'error' } | { status: 'ready'; view: ByokView };
 
-/** byok's own settings panel: which service, which model, and the keys. */
+/** byok's own settings panel: what pays (when the store offers AI fuel), which service, which model, and the keys. */
 export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UNDO_MS, messages }: ByokPanelProps) {
   const words = resolveMessages(messages);
   // Keyed on the catalog's contents, so an inline catalog literal does not make a new store (and a
@@ -381,6 +454,15 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
 
   return (
     <div className="byok-panel">
+      {own.fuel && own.fuel.length > 0 && (
+        <FuelField
+          sources={own.fuel}
+          value={values['fuel.source'] ?? AUTO_FUEL}
+          messages={messages}
+          Button={Button}
+          onChange={(next) => change({ 'fuel.source': next }, () => own.save({ 'fuel.source': next }), words['fuel.save_failed'])}
+        />
+      )}
       <div className="byok-field">
         <label htmlFor="byok-service">{words['panel.service']}</label>
         <select

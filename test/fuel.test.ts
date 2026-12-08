@@ -1,0 +1,311 @@
+/**
+ * AI fuel: the picker, the endpoint client of the wire `fuel/1`, and `makeModelCall` choosing what
+ * pays. Every endpoint here is a fake `fetch`; no network.
+ */
+import { createInMemoryProvider } from '@zodal/store';
+import { describe, expect, it } from 'vitest';
+import { makeModelCall } from '../src/call';
+import {
+  byokSchema,
+  createByokStore,
+  endpointSource,
+  FATAL_CODES,
+  fromSection,
+  fuelLine,
+  FUEL_WIRE,
+  pickFuel,
+  type FuelSource,
+  type FuelUsage,
+  type SecretRecord,
+  type ValuesRecord,
+} from '../src';
+import { dataProviderSecretBackend } from '../src/store';
+import { anthropicReply, fakeTransport } from './helpers';
+
+const KEY = 'sk-ant-api03-SECRETSECRETSECRET-1234';
+
+/** A server-sent event stream of the given events. */
+const sse = (...events: unknown[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
+const textStream = (text: string, meta: Record<string, unknown> = {}, finishReason = 'stop') =>
+  sse({ type: 'start' }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: text.slice(0, 3) }, { type: 'text-delta', id: 't', delta: text.slice(3) }, { type: 'text-end', id: 't' }, { type: 'finish', finishReason, messageMetadata: meta });
+
+interface Seen {
+  url: string;
+  method: string;
+  body: unknown;
+  credentials?: RequestCredentials;
+}
+
+/** A fake endpoint: `hello` is the hello's JSON (or a status), `complete` the stream (or a status and JSON). */
+function fakeEndpoint({
+  hello = { fuel: { wire: FUEL_WIRE, label: 'The helper', unit: 'none' } },
+  helloStatus = 200,
+  complete = () => ({ status: 200, stream: textStream('the answer', { model: 'm1', usage: { inputTokens: 40, outputTokens: 5 }, cost: 0.002 }) }),
+}: {
+  hello?: unknown;
+  helloStatus?: number;
+  complete?: (body: Record<string, unknown>) => { status: number; stream?: string; json?: unknown } | Error;
+} = {}) {
+  const seen: Seen[] = [];
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    seen.push({ url, method: init?.method ?? 'GET', body, credentials: init?.credentials });
+    if (init?.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    if (url.endsWith('/hello')) {
+      if (hello instanceof Error) throw hello;
+      return new Response(JSON.stringify(hello), { status: helloStatus, headers: { 'content-type': 'application/json' } });
+    }
+    const answer = complete(body);
+    if (answer instanceof Error) throw answer;
+    if (answer.stream !== undefined) return new Response(answer.stream, { status: answer.status, headers: { 'content-type': 'text/event-stream' } });
+    return new Response(JSON.stringify(answer.json ?? {}), { status: answer.status, headers: { 'content-type': 'application/json' } });
+  }) as typeof globalThis.fetch;
+  return { fetch, seen };
+}
+
+function storeWith(fuel: readonly FuelSource[]) {
+  const config = createInMemoryProvider<ValuesRecord>([]);
+  const secrets = dataProviderSecretBackend(createInMemoryProvider<SecretRecord>([]));
+  return createByokStore({ config, secrets, fuel });
+}
+
+describe('endpointSource', () => {
+  it('is ready when the hello speaks fuel/1, with its label and unit, and remembers the answer', async () => {
+    const ep = fakeEndpoint();
+    const source = endpointSource({ url: 'http://localhost:8080/fuel/', id: 'helper', fetch: ep.fetch });
+    expect(await source.probe()).toEqual({ ready: true, label: 'The helper', unit: 'none' });
+    await source.probe();
+    expect(ep.seen.map((s) => s.url)).toEqual(['http://localhost:8080/fuel/hello']); // one hello, then remembered
+    await source.probe({ fresh: true });
+    expect(ep.seen).toHaveLength(2);
+  });
+
+  it('is not answering when the hello fails, refuses, or speaks another wire', async () => {
+    for (const ep of [fakeEndpoint({ hello: new TypeError('Failed to fetch') }), fakeEndpoint({ helloStatus: 403 }), fakeEndpoint({ hello: { fuel: { wire: 'other/9' } } }), fakeEndpoint({ hello: {} })]) {
+      const status = await endpointSource({ url: '/fuel', id: 'h', label: 'Helper', fetch: ep.fetch }).probe();
+      expect(status).toEqual({ ready: false, label: 'Helper', code: 'no_source' });
+    }
+  });
+
+  it('says no_credit when a credits endpoint has no balance left', async () => {
+    const ep = fakeEndpoint({ hello: { fuel: { wire: FUEL_WIRE, label: 'Credits', unit: 'credits', balance: 0 } } });
+    expect(await endpointSource({ url: '/fuel', fetch: ep.fetch }).probe()).toMatchObject({ ready: false, code: 'no_credit' });
+  });
+
+  it('posts the prompt, joins the streamed text, and reports usage with the fuel that answered', async () => {
+    const ep = fakeEndpoint();
+    const source = endpointSource({ url: '/api/app/fuel', id: 'helper', fetch: ep.fetch });
+    await source.probe();
+    const usage: FuelUsage[] = [];
+    const call = source.modelCall({ model: 'claude-sonnet-5-5', system: 'Be brief.', maxOutputTokens: () => 99, onUsage: (u) => usage.push(u) });
+    expect(await call('What is on the table?')).toBe('the answer');
+    const post = ep.seen.at(-1)!;
+    expect(post).toMatchObject({ url: '/api/app/fuel/complete', method: 'POST', credentials: 'same-origin' });
+    expect(post.body).toEqual({ wire: FUEL_WIRE, prompt: 'What is on the table?', system: 'Be brief.', model: 'claude-sonnet-5-5', maxOutputTokens: 99 });
+    expect(usage).toEqual([{ inputTokens: 40, outputTokens: 5, cost: 0.002, unit: 'none', fuel: 'helper', model: 'm1' }]);
+  });
+
+  it('turns every failure into a plain sentence with byok codes, never the endpoint\'s own words', async () => {
+    const cases: Array<[NonNullable<NonNullable<Parameters<typeof fakeEndpoint>[0]>['complete']>, string]> = [
+      [() => ({ status: 200, stream: sse({ type: 'start' }, { type: 'error', errorText: 'secret internals sk-123', code: 'rate_limit' }) }), 'rate_limit'],
+      [() => ({ status: 200, stream: sse({ type: 'error', errorText: 'boom' }) }), 'failed'],
+      [() => ({ status: 429, json: { error: 'slow down' } }), 'rate_limit'],
+      [() => ({ status: 403, json: { error: 'not an allowed page' } }), 'no_source'],
+      [() => ({ status: 400, json: { error: 'x', code: 'model' } }), 'model'],
+      [() => ({ status: 200, stream: textStream('half an answer', {}, 'length') }), 'cut_off'],
+      [() => ({ status: 200, stream: sse({ type: 'text-delta', delta: 'no finish' }) }), 'network'],
+      [() => new TypeError('Failed to fetch'), 'network'], // a dropped connection, not a dead endpoint
+      [() => ({ status: 404, json: {} }), 'no_source'], // a wrong address
+      [() => ({ status: 401, json: { error: 'x', code: 'bad_key' } }), 'no_source'], // no key to fix here
+      [() => ({ status: 200, stream: 'data: {"type":"text-delta","delta":"The answer is "}\n\ndata: {not json\n\n' + sse({ type: 'finish', finishReason: 'stop' }) }), 'failed'],
+    ];
+    for (const [complete, code] of cases) {
+      const source = endpointSource({ url: '/fuel', label: 'The helper', fetch: fakeEndpoint({ complete }).fetch });
+      const error = await source.modelCall()('hi').then(
+        () => undefined,
+        (e: unknown) => e as Error & { code: string },
+      );
+      expect(error?.name).toBe('ModelCallError');
+      expect(error?.code).toBe(code);
+      expect(error?.message).toContain('The helper');
+      expect(error?.message).not.toMatch(/secret|internals|slow down|allowed page|boom/);
+    }
+  });
+
+  it('reads events the way server-sent events are written: data lines joined, CR line ends', async () => {
+    const multi = 'data: {"type":"text-delta",\ndata: "delta":"two lines"}\n\n' + sse({ type: 'finish', finishReason: 'stop' });
+    const cr = sse({ type: 'text-delta', delta: 'bare' }, { type: 'finish', finishReason: 'stop' }).replace(/\n/g, '\r');
+    for (const [stream, text] of [[multi, 'two lines'], [cr, 'bare']] as const) {
+      const source = endpointSource({ url: '/fuel', fetch: fakeEndpoint({ complete: () => ({ status: 200, stream }) }).fetch });
+      expect(await source.modelCall()('hi')).toBe(text);
+    }
+  });
+
+  it('closes the stream when it stops reading early, so the endpoint stops working', async () => {
+    let cancelled = false;
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(encoder.encode(sse({ type: 'text-delta', delta: 'x' }, { type: 'error', code: 'busy' }).replace('data: [DONE]\n\n', '')));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetch = (async (input: RequestInfo | URL) =>
+      String(input).endsWith('/hello') ? new Response('{}') : new Response(body, { status: 200 })) as typeof globalThis.fetch;
+    await expect(endpointSource({ url: '/fuel', fetch }).modelCall()('hi')).rejects.toMatchObject({ code: 'busy' });
+    expect(cancelled).toBe(true);
+  });
+
+  it('never keeps a failed or cancelled hello, and shares one in flight', async () => {
+    const ep = fakeEndpoint();
+    const source = endpointSource({ url: '/fuel', fetch: ep.fetch });
+    const controller = new AbortController();
+    controller.abort();
+    expect(await source.probe({ signal: controller.signal })).toMatchObject({ ready: false });
+    expect(await source.probe()).toMatchObject({ ready: true }); // asked again, not the cancelled answer
+    const fresh = endpointSource({ url: '/fuel', fetch: ep.fetch });
+    const before = ep.seen.length;
+    await Promise.all([fresh.probe(), fresh.probe(), fresh.probe()]);
+    expect(ep.seen.length - before).toBe(1);
+  });
+
+  it("shortens an endpoint's label and drops its control characters, and names it in errors after a failure", async () => {
+    const long = fakeEndpoint({
+      hello: { fuel: { wire: FUEL_WIRE, label: 'Team\u0007 relay\n' + 'x'.repeat(80), unit: 'none' } },
+      complete: () => ({ status: 503, json: {} }),
+    });
+    const source = endpointSource({ url: '/fuel', fetch: long.fetch });
+    const status = await source.probe();
+    expect(status.label.startsWith('Team relay x')).toBe(true);
+    expect(status.label.length).toBeLessThanOrEqual(40);
+    expect(status.label).not.toMatch(/[\u0000-\u001f]/);
+    const error = (await source.modelCall()("hi").catch((e: unknown) => e)) as Error;
+    expect(error.message).toContain('Team relay');
+  });
+
+  it('stays an AbortError when cancelled', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const source = endpointSource({ url: '/fuel', fetch: fakeEndpoint().fetch });
+    await expect(source.modelCall()('hi', { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('pickFuel and makeModelCall', () => {
+  const up = () => endpointSource({ url: '/up', id: 'helper', fetch: fakeEndpoint().fetch });
+  const down = (id = 'helper') => endpointSource({ url: '/down', id, label: 'The helper', fetch: fakeEndpoint({ hello: new TypeError('Failed to fetch') }).fetch });
+
+  it('without fuel, behaves exactly as before: the key', async () => {
+    const store = storeWith([]);
+    expect((await pickFuel(store)).id).toBe('key');
+    expect(await store.values()).not.toHaveProperty('fuel.source');
+  });
+
+  it('on automatic, takes the first source that answers, else the key, and says what it tried', async () => {
+    const store = storeWith([down('a'), up()]);
+    await store.setKey('anthropic', KEY);
+    const pick = await pickFuel(store);
+    expect(pick.id).toBe('helper');
+    expect(pick.tried.map((t) => [t.id, t.status.ready])).toEqual([['a', false], ['helper', true]]);
+    const none = storeWith([down()]);
+    await none.setKey('anthropic', KEY);
+    expect(await pickFuel(none)).toMatchObject({ id: 'key', status: { ready: true, label: 'Your Anthropic key', unit: 'usd' } });
+    expect((await pickFuel(storeWith([down()]))).status).toMatchObject({ ready: false, code: 'no_key' });
+  });
+
+  it('answers through the picked source, passing the chosen model as a hint', async () => {
+    const ep = fakeEndpoint();
+    const store = storeWith([endpointSource({ url: '/fuel', id: 'helper', fetch: ep.fetch })]);
+    await store.save({ 'text.model': 'claude-haiku-5-5' });
+    const ask = await makeModelCall(store);
+    expect(await ask('hi')).toBe('the answer');
+    expect(ep.seen.at(-1)!.body).toMatchObject({ prompt: 'hi', model: 'claude-haiku-5-5' });
+  });
+
+  it('a chosen source that is down is an error at once, never a silent switch to the key', async () => {
+    const store = storeWith([down()]);
+    await store.setKey('anthropic', KEY);
+    await store.save({ 'fuel.source': 'helper' });
+    await expect(makeModelCall(store)).rejects.toMatchObject({ name: 'ModelCallError', code: 'no_source' });
+    expect(FATAL_CODES.has('no_source')).toBe(true);
+  });
+
+  it('on automatic with every source down, falls to the key path (today\'s call)', async () => {
+    const store = storeWith([down()]);
+    await store.setKey('anthropic', KEY);
+    const service = fakeTransport(() => ({ status: 200, body: anthropicReply('from the key') }));
+    const ask = await makeModelCall(store, { fetch: service.fetch });
+    expect(await ask('hi')).toBe('from the key');
+  });
+
+  it("'key' skips every source, and a stale id reads as automatic", async () => {
+    const ep = fakeEndpoint();
+    const store = storeWith([endpointSource({ url: '/fuel', id: 'helper', fetch: ep.fetch })]);
+    await store.save({ 'fuel.source': 'key' });
+    expect((await pickFuel(store)).id).toBe('key');
+    expect(ep.seen).toHaveLength(0);
+    await expect(store.save({ 'fuel.source': 'gone' })).rejects.toThrow(/not an AI fuel this app offers/);
+    // a choice saved when the app offered a source it no longer offers reads as automatic
+    const config = createInMemoryProvider<ValuesRecord>([]);
+    const secrets = dataProviderSecretBackend(createInMemoryProvider<SecretRecord>([]));
+    await createByokStore({ config, secrets, fuel: [up(), endpointSource({ url: '/x', id: 'gone' })] }).save({ 'fuel.source': 'gone' });
+    expect((await createByokStore({ config, secrets, fuel: [up()] }).values())['fuel.source']).toBe('auto');
+  });
+
+  it('waits for no source longer than its deadline, and takes the first ready one in order without waiting for the rest', async () => {
+    const hangs: FuelSource = { id: 'slow', probe: () => new Promise(() => undefined), modelCall: () => async () => '' };
+    const store = storeWith([hangs, up()]);
+    const started = Date.now();
+    const pick = await pickFuel(store, { timeoutMs: 50 });
+    expect(pick.id).toBe('helper');
+    expect(pick.tried[0]).toMatchObject({ id: 'slow', status: { ready: false, code: 'no_source' } });
+    expect(Date.now() - started).toBeLessThan(1000);
+    const first = storeWith([up(), hangs]);
+    const quick = Date.now();
+    expect((await pickFuel(first, { timeoutMs: 5000 })).id).toBe('helper');
+    expect(Date.now() - quick).toBeLessThan(1000);
+    const throws: FuelSource = { id: 'boom', probe: () => Promise.reject(new Error('x')), modelCall: () => async () => '' };
+    expect((await pickFuel(storeWith([throws]))).tried[0]!.status).toMatchObject({ ready: false });
+  });
+
+  it('calls with the pick the page showed, and says which on the call', async () => {
+    const ep = fakeEndpoint();
+    const store = storeWith([endpointSource({ url: '/fuel', id: 'helper', fetch: ep.fetch })]);
+    const shown = await pickFuel(store);
+    const ask = await makeModelCall(store, { pick: shown });
+    expect(ask.fuel).toBe(shown);
+    expect(ep.seen.filter((s) => s.url.endsWith('/hello'))).toHaveLength(1); // not asked again
+    expect(await ask('hi')).toBe('the answer');
+  });
+
+  it('refuses fuel ids that collide with the setting\'s own words or with each other', () => {
+    expect(() => storeWith([up(), up()])).toThrow(/unique/);
+    expect(() => storeWith([endpointSource({ url: '/x', id: 'key' })])).toThrow(/'auto' or 'key'/);
+    expect(() => byokSchema({ fuel: [{ id: 'auto', label: 'x' }] })).toThrow(/'auto' or 'key'/);
+    expect(() => byokSchema({ fuel: [{ id: '', label: 'x' }] })).toThrow();
+  });
+
+  it('reads the choice from a host section too, and the host schema offers it only when there is fuel', async () => {
+    const settings = fromSection({ effective: () => ({ 'ai.fuel.source': 'key' }), secrets: { reveal: async () => KEY }, prefix: 'ai', fuel: [up()] });
+    expect((await pickFuel(settings)).id).toBe('key');
+    expect(Object.keys(byokSchema().shape)).not.toContain('fuel.source');
+    const shape = byokSchema({ fuel: [{ id: 'helper', label: 'The helper' }] }).shape as Record<string, { parse(v: unknown): unknown }>;
+    expect(shape['fuel.source']!.parse(undefined)).toBe('auto');
+    expect(() => shape['fuel.source']!.parse('nope')).toThrow();
+  });
+});
+
+describe('fuelLine', () => {
+  it('says what pays before the person sends', () => {
+    expect(fuelLine({ status: { ready: true, label: 'Team relay', unit: 'none' } })).toBe('Team relay: included, no extra spend');
+    expect(fuelLine({ status: { ready: true, label: 'Your Anthropic key', unit: 'usd' } }, { cost: 0.48 })).toBe('Your Anthropic key: about $0.48');
+    expect(fuelLine({ status: { ready: true, label: 'Your Anthropic key', unit: 'usd' } })).toBe('Your Anthropic key: cost not estimated');
+    expect(fuelLine({ status: { ready: true, label: 'Credits', unit: 'credits', balance: 212.4 } }, { cost: 2.2 })).toBe('Credits: about 3 credits (212 left)');
+    expect(fuelLine({ status: { ready: false, label: 'The helper', code: 'no_source' } })).toBe('The helper: not answering');
+    expect(fuelLine({ status: { ready: false, label: 'Your Anthropic key', code: 'no_key' } })).toBe('Your Anthropic key: no key set');
+    expect(fuelLine({ status: { ready: false, label: 'Credits', code: 'no_credit' } })).toBe('Credits: no credit left');
+  });
+});

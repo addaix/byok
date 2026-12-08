@@ -18,6 +18,7 @@
  */
 import { z } from 'zod';
 import { CATALOG, servicesOf } from './catalog';
+import { checkFuelIds } from './fuel';
 import { resolveMessages, say, type MessagesInput } from './messages';
 import type { Catalog, ServiceId } from './types';
 
@@ -28,8 +29,19 @@ export const keyField = (service: ServiceId): KeyField => `keys.${service}`;
 /** byok's settings, plain values and keys (a key is a string here; on a page it is a masked ref). */
 export type ByokValues = { 'text.service': ServiceId; 'text.model': string } & Partial<Record<KeyField, string>>;
 
-/** The plain (non-secret) part: what a page shows and edits as values. */
-export type ByokPlainValues = Pick<ByokValues, 'text.service' | 'text.model'>;
+/**
+ * The plain (non-secret) part: what a page shows and edits as values. `fuel.source` is the AI fuel
+ * the person chose (`'auto'`, `'key'` or a source's id); it is there only when the app offers fuel
+ * sources, and absent means `'auto'`.
+ */
+export type ByokPlainValues = Pick<ByokValues, 'text.service' | 'text.model'> & { 'fuel.source'?: string };
+
+/** The setting that says which AI fuel pays (see `pickFuel`). */
+export const FUEL_FIELD = 'fuel.source';
+/** Longest fuel id accepted. */
+export const MAX_FUEL_ID_LENGTH = 64;
+/** A value of `fuel.source`: 'auto', 'key' or a source's id. */
+export const fuelChoiceSchema = z.string().trim().min(1).max(MAX_FUEL_ID_LENGTH);
 
 /** The names of the plain settings, in order. */
 export const PLAIN_FIELDS = ['text.service', 'text.model'] as const;
@@ -43,7 +55,19 @@ const MAX_KEY_LENGTH = 1000;
  * same one the panel takes) puts the titles and help in the host's words; the service names and
  * models still come from the catalog, which the host passes translated.
  */
-export function byokSchema({ catalog = CATALOG, messages }: { catalog?: Catalog; messages?: MessagesInput } = {}) {
+export function byokSchema({
+  catalog = CATALOG,
+  messages,
+  fuel,
+}: {
+  catalog?: Catalog;
+  messages?: MessagesInput;
+  /**
+   * The AI fuel sources the app offers (`{ id, label }`, e.g. from `settings.fuel`). Given and not
+   * empty, the schema gains `fuel.source`, a choice among Automatic, them and the person's own key.
+   */
+  fuel?: readonly { id: string; label?: string }[];
+} = {}) {
   const words = resolveMessages(messages);
   const services = servicesOf(catalog);
   if (!services.length) throw new Error('byok: the catalog offers no service');
@@ -58,7 +82,23 @@ export function byokSchema({ catalog = CATALOG, messages }: { catalog?: Catalog;
         .meta({ secret: true, title: say(words, 'key.label', { name: catalog[id]!.name }), order: 20 + i, facets: ['keys'], service: id }),
     ]),
   );
+  if (fuel?.length) checkFuelIds(fuel);
+  const fuelField = fuel?.length
+    ? {
+        [FUEL_FIELD]: z
+          .enum(['auto', ...fuel.map((f) => f.id), 'key'] as [string, ...string[]])
+          .default('auto')
+          .meta({
+            title: words['fuel.title'],
+            description: words['fuel.help'],
+            enumLabels: { auto: words['fuel.auto'], ...Object.fromEntries(fuel.map((f) => [f.id, f.label ?? f.id])), key: words['fuel.key'] },
+            order: 5,
+            facets: ['fuel'],
+          }),
+      }
+    : {};
   return z.object({
+    ...fuelField,
     'text.service': z
       .enum(services as [ServiceId, ...ServiceId[]])
       .default(services[0]!)
