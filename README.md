@@ -92,6 +92,48 @@ const { languageModel, providerOptions, service, model } = await resolveModel(se
 // streamText({ model: languageModel, providerOptions, tools, ... }); map failures with toModelCallError(e, service, { model: model.id })
 ```
 
+## Styling
+
+The React parts ship **unstyled**: plain elements with stable class names, for your app's CSS. Without styles they look like bare browser controls, and in a dark theme the key field is a white box, so style at least the field and the buttons.
+
+| Class | What it is |
+| --- | --- |
+| `byok-panel` | the whole `ByokPanel` |
+| `byok-field` (the key's also `byok-key-field`) | one labelled setting; its label is a `<label>`, or `byok-label` above the other keys |
+| `byok-row` | a control and its buttons side by side |
+| `byok-input`, `byok-select` | the key input, the service and model menus |
+| `byok-masked` | the stand-in for a saved key |
+| `byok-help`, `byok-error` | explanations (the "Get a key" link is an `a` inside one), failures (`role="alert"`) |
+| `byok-button` with `byok-primary`, `byok-secondary`, `byok-link` or `byok-danger` | the default button |
+
+The default button's states are attributes: `data-pressed` while held down; `data-pending`, `aria-busy` and `aria-disabled` while what it started runs. A `Button` you pass in replaces it, classes and all.
+
+A starting point that follows the page's `color-scheme` and your theme's variables where you have them, with 44px targets:
+
+```css
+.byok-panel, .byok-field { display: grid; gap: 0.5rem; }
+.byok-panel { gap: 1.25rem; }
+.byok-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.byok-input, .byok-select, .byok-button {
+  min-height: 44px; font: inherit; border-radius: var(--radius, 6px);
+  border: 1px solid var(--border, GrayText);
+}
+.byok-input, .byok-select { padding: 0 0.75rem; background: var(--background, Field); color: var(--foreground, FieldText); }
+.byok-input { flex: 1 1 14rem; }
+.byok-button { padding: 0 1rem; background: var(--secondary, ButtonFace); color: var(--secondary-foreground, ButtonText); cursor: pointer; }
+.byok-primary { background: var(--primary, Highlight); color: var(--primary-foreground, HighlightText); }
+.byok-link { border: 0; background: none; color: var(--primary, LinkText); text-decoration: underline; }
+.byok-danger { color: var(--destructive, #c62828); }
+.byok-button[data-pressed] { filter: brightness(0.9); }
+.byok-button[data-pending] { opacity: 0.6; cursor: progress; }
+.byok-help { margin: 0; font-size: 0.875rem; opacity: 0.8; }
+.byok-help a { display: inline-block; padding: 0.75rem 0; color: var(--primary, LinkText); }
+.byok-error { margin: 0; color: var(--destructive, #c62828); }
+.byok-input:focus-visible, .byok-select:focus-visible, .byok-button:focus-visible { outline: 2px solid var(--ring, Highlight); outline-offset: 2px; }
+```
+
+If your theme's variables hold bare channels (`--primary: 222 47% 11%`, as some shadcn setups do), wrap them: `hsl(var(--primary))`. Check contrast in your own theme.
+
 ## Another language
 
 Every word byok shows lives in one typed record, `DEFAULT_MESSAGES` (English). Pass `messages`, any subset, to `ByokPanel`, `KeyField`, `OtherKeys`, `modelCall` / `makeModelCall` and the wording helpers (`formatCost`, `sentWords`, `priceLine`); keys you leave out stay English. Type your translation as `Messages` and a missing key is a type error. A sentence may use `{name}`, `{model}` and the other placeholders its English default shows.
