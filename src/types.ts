@@ -81,7 +81,9 @@ export type ModelCallErrorCode =
   | 'network'
   | 'cut_off'
   | 'declined'
-  | 'failed';
+  | 'failed'
+  /** The AI fuel the person chose (an endpoint holding the credential) is not answering, or refuses this page. */
+  | 'no_source';
 
 export class ModelCallError extends Error {
   // `override`: Error already has a `name`; this one lets a page tell it apart.
@@ -105,7 +107,7 @@ export function isModelCallError(error: unknown): error is ModelCallError {
 }
 
 /** The codes after which no later call with the same settings can succeed: a run stops at the first. */
-export const FATAL_CODES: ReadonlySet<ModelCallErrorCode> = new Set(['no_key', 'bad_key', 'no_credit', 'model']);
+export const FATAL_CODES: ReadonlySet<ModelCallErrorCode> = new Set(['no_key', 'bad_key', 'no_credit', 'model', 'no_source']);
 
 /** True for the error a cancelled call ends in (passed through, never turned into a message). */
 export function isAbort(error: unknown): boolean {

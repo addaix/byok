@@ -21,13 +21,19 @@ import type { DataProvider } from '@zodal/store';
 import { createLocalStorageProvider } from '@zodal/store-localstorage';
 import { CATALOG, servicesOf } from './catalog';
 import { DEFAULT_MESSAGES } from './messages';
-import { byokDefaults, byokSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
+import type { FuelSource } from './fuel';
+import { byokDefaults, byokSchema, FUEL_FIELD, fuelChoiceSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
 import { makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
 
 /** What byok reads: the plain choices, (for a call only) a service's key, and the services offered. */
 export interface ByokSettings {
   /** The services and models these settings choose among. */
   readonly catalog: Catalog;
+  /**
+   * The AI fuel sources the app offers, tried before the person's own key (see `pickFuel`).
+   * Absent or empty: the key only, byok as it always was.
+   */
+  readonly fuel?: readonly FuelSource[];
   values(): Promise<ByokPlainValues>;
   /** The key itself, for building a call only; '' when none is set. */
   revealKey(service: ServiceId): Promise<string>;
@@ -139,12 +145,18 @@ export const deviceSecretBackend = ({ namespace = DEFAULT_NAMESPACE }: { namespa
   dataProviderSecretBackend(createLocalStorageProvider<SecretRecord>({ storageKey: `${namespace}:secrets` }));
 
 /** The plain values in `raw` that the schema accepts; the rest fall back to their defaults. */
-function plainValuesOf(raw: Record<string, unknown>, catalog: Catalog): ByokPlainValues {
+function plainValuesOf(raw: Record<string, unknown>, catalog: Catalog, fuel: readonly FuelSource[] = []): ByokPlainValues {
   const shape = byokSchema({ catalog }).shape as Record<string, { safeParse(v: unknown): { success: boolean; data?: unknown } }>;
   const values = { ...byokDefaults({ catalog }) } as Record<string, unknown>;
   for (const name of PLAIN_FIELDS) {
     const parsed = shape[name]!.safeParse(raw[name]);
     if (raw[name] !== undefined && parsed.success) values[name] = parsed.data;
+  }
+  // The fuel choice is kept only when the app offers fuel; an id it no longer offers reads as 'auto'.
+  if (fuel.length) {
+    const parsed = fuelChoiceSchema.safeParse(raw[FUEL_FIELD]);
+    const known = ['auto', 'key', ...fuel.map((f) => f.id)];
+    values[FUEL_FIELD] = parsed.success && known.includes(parsed.data) ? parsed.data : 'auto';
   }
   return values as ByokPlainValues;
 }
@@ -161,14 +173,25 @@ export function createByokStore({
   config,
   secrets,
   where,
-}: { catalog?: Catalog; namespace?: string; config?: DataProvider<ValuesRecord>; secrets?: SecretBackend; where?: string } = {}): ByokStore {
+  fuel = [],
+}: {
+  catalog?: Catalog;
+  namespace?: string;
+  config?: DataProvider<ValuesRecord>;
+  secrets?: SecretBackend;
+  where?: string;
+  /** The AI fuel sources the app offers, tried before the key (see `pickFuel`). Default: none. */
+  fuel?: readonly FuelSource[];
+} = {}): ByokStore {
+  checkFuelIds(fuel);
   const plain = config ?? createLocalStorageProvider<ValuesRecord>({ storageKey: `${namespace}:settings` });
   const keys = secrets ?? deviceSecretBackend({ namespace });
   const schemaShape = byokSchema({ catalog }).shape as Record<string, { parse(v: unknown): unknown }>;
   const stored = async () => (await getOrUndefined(plain, VALUES_ID))?.values ?? {};
-  const values = async () => plainValuesOf(await stored(), catalog);
+  const values = async () => plainValuesOf(await stored(), catalog, fuel);
   return {
     catalog,
+    fuel,
     where: where ?? (secrets ? undefined : IN_THIS_BROWSER),
     values,
     async revealKey(service) {
@@ -185,6 +208,10 @@ export function createByokStore({
     },
     async save(patch) {
       for (const [name, value] of Object.entries(patch)) {
+        if (name === FUEL_FIELD) {
+          fuelChoiceSchema.parse(value);
+          continue;
+        }
         if (!(PLAIN_FIELDS as readonly string[]).includes(name)) {
           throw new Error(name.startsWith('keys.') ? 'byok: a key is saved with setKey, never with the other settings' : `byok: not a setting: ${name}`);
         }
@@ -204,6 +231,17 @@ export function createByokStore({
   };
 }
 
+/** Fuel ids must be unique and must not be 'auto' or 'key', which the setting uses itself. */
+function checkFuelIds(fuel: readonly FuelSource[]): void {
+  const seen = new Set<string>();
+  for (const { id } of fuel) {
+    if (!fuelChoiceSchema.safeParse(id).success || id === 'auto' || id === 'key' || seen.has(id)) {
+      throw new Error(`byok: a fuel source's id must be unique, short, and not 'auto' or 'key' (got "${id}")`);
+    }
+    seen.add(id);
+  }
+}
+
 /** `'ai'`, `'ai.'` and `' ai '` are the same prefix. */
 const normalPrefix = (prefix: string) => prefix.trim().replace(/\.+$/, '');
 
@@ -220,20 +258,25 @@ export function fromSection({
   secrets,
   prefix,
   catalog = CATALOG,
+  fuel = [],
 }: {
   effective: () => Record<string, unknown> | Promise<Record<string, unknown>>;
   secrets: Pick<SecretBackend, 'reveal'>;
   prefix: string;
   catalog?: Catalog;
+  /** The AI fuel sources the app offers (mount `byokSchema({ fuel })` so the host's form has the choice). */
+  fuel?: readonly FuelSource[];
 }): ByokSettings {
   const p = normalPrefix(prefix);
   if (!p) throw new Error('byok fromSection: the prefix must be a non-empty string');
+  checkFuelIds(fuel);
   return {
     catalog,
+    fuel,
     async values() {
       const host = await effective();
-      const own = Object.fromEntries(PLAIN_FIELDS.map((name) => [name, host[`${p}.${name}`]]));
-      return plainValuesOf(own, catalog);
+      const own = Object.fromEntries([...PLAIN_FIELDS, FUEL_FIELD].map((name) => [name, host[`${p}.${name}`]]));
+      return plainValuesOf(own, catalog, fuel);
     },
     async revealKey(service) {
       const key = await secrets.reveal(`${p}.${keyField(service)}`);

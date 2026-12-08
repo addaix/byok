@@ -41,9 +41,31 @@ import { ByokPanel } from '@addaix/byok/react';
 
 Each service's default model is the first in its list, the most capable, which is also the most expensive (Claude Opus for Anthropic). Save a `text.model`, or pass a catalog that lists a cheaper model first.
 
+## AI fuel: other ways to pay than a key
+
+A key in the browser is one kind of AI fuel. An app can also offer endpoints that hold the credential themselves (a relay its operator runs with its own key, a metered proxy that counts credits, a helper on the person's own machine), and the person picks in Settings, or leaves it on Automatic: the first endpoint that answers, then their own key.
+
+```ts
+import { createByokStore, endpointSource, pickFuel, fuelLine } from '@addaix/byok';
+import { makeModelCall } from '@addaix/byok/call';
+
+const settings = createByokStore({ fuel: [endpointSource({ id: 'relay', url: '/api/fuel' })] });
+
+const pick = await pickFuel(settings);   // which fuel a call made now would use
+fuelLine(pick);                          // "Team relay: included, no extra spend", or "Your Anthropic key: about $0.03"
+const ask = await makeModelCall(settings); // same call as before: it picks once, here
+```
+
+- Without `fuel`, nothing changes: the key, as before.
+- **A choice is kept.** If the person chose an endpoint and it is not answering, the call fails at once (`no_source`); it never switches to a key that costs money. Automatic falls back to the key, and `fuelLine` says so before anything is sent.
+- `ByokPanel` shows an **AI fuel** section (Automatic, each endpoint with whether it answers now, your own key) only when the store offers fuel. A host mounting byok's schema passes `byokSchema({ fuel })` to get the `fuel.source` field in its own form, and `fromSection({ ..., fuel })`.
+- The endpoint speaks a small public wire, `fuel/1`: `GET hello` (a label, the unit a run is counted in, a balance) and `POST complete` (an AI SDK UI message stream). Its errors arrive as byok's codes; its own words are never shown. Spec and a minimal server: [docs/endpoint.md](docs/endpoint.md).
+- A source is any object with `id`, `probe()` and `modelCall()` (`FuelSource`), so an app can bring its own.
+- Limits that must bind (a spend cap per page, which pages may use it, revoking one) live in the endpoint, which sees the request's `Origin`; a limit in page code is one the page can remove.
+
 ## Errors a person can act on
 
-Every failure is a `ModelCallError` with a `code` and one fixed sentence: `no_key`, `bad_key`, `no_credit`, `rate_limit`, `model`, `busy`, `network`, `cut_off`, `declined`, `failed`. The service's own error text is never passed on, because some services quote part of the key in it. A missing key fails at once, before any request. A cancelled call (`signal`) is an `AbortError`. `FATAL_CODES` are the ones after which retrying with the same settings cannot help. `isModelCallError(e)` checks by name and code, for code that may see two copies of byok.
+Every failure is a `ModelCallError` with a `code` and one fixed sentence: `no_key`, `bad_key`, `no_credit`, `rate_limit`, `model`, `busy`, `network`, `cut_off`, `declined`, `failed`, and `no_source` (a chosen AI fuel endpoint is not answering). The service's own error text is never passed on, because some services quote part of the key in it. A missing key fails at once, before any request. A cancelled call (`signal`) is an `AbortError`. `FATAL_CODES` are the ones after which retrying with the same settings cannot help. `isModelCallError(e)` checks by name and code, for code that may see two copies of byok.
 
 ```ts
 import { isModelCallError } from '@addaix/byok';
@@ -99,6 +121,7 @@ The React parts ship **unstyled**: plain elements with stable class names, for y
 | Class | What it is |
 | --- | --- |
 | `byok-panel` | the whole `ByokPanel` |
+| `byok-fuel` | the AI fuel section (a `fieldset`); each option is a `byok-choice` `label` holding a radio |
 | `byok-field` (the key's also `byok-key-field`) | one labelled setting; its label is a `<label>`, or `byok-label` above the other keys |
 | `byok-row` | a control and its buttons side by side |
 | `byok-input`, `byok-select` | the key input, the service and model menus |
@@ -160,9 +183,9 @@ Numbers follow a `locale` where you format them (`formatCost(cost, messages, { l
 
 | Import | Holds | Needs |
 |---|---|---|
-| `@addaix/byok` | schema, catalog, store, estimate, error types | `zod` |
+| `@addaix/byok` | schema, catalog, store, estimate, error types, AI fuel (`pickFuel`, `fuelLine`, `endpointSource`) | `zod` |
 | `@addaix/byok/call` | `makeModelCall`, `modelCall`, `resolveModel`, `toModelCallError` | `ai` 7 (each service's client loads on first use) |
-| `@addaix/byok/react` | `KeyField`, `OtherKeys`, `ByokPanel` | `react` |
+| `@addaix/byok/react` | `KeyField`, `OtherKeys`, `FuelField`, `ByokPanel` | `react` |
 
 The design record (seams, defaults, what is deliberately not a seam) is [docs/seams.md](docs/seams.md).
 
