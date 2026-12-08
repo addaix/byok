@@ -51,17 +51,23 @@ import { makeModelCall } from '@addaix/byok/call';
 
 const settings = createByokStore({ fuel: [endpointSource({ id: 'relay', url: '/api/fuel' })] });
 
-const pick = await pickFuel(settings);   // which fuel a call made now would use
-fuelLine(pick);                          // "Team relay: included, no extra spend", or "Your Anthropic key: about $0.03"
-const ask = await makeModelCall(settings); // same call as before: it picks once, here
+const pick = await pickFuel(settings);        // which fuel a call made now would use
+fuelLine(pick);                               // "Team relay: included, no extra spend", or "Your Anthropic key: about $0.03"
+const ask = await makeModelCall(settings, { pick }); // calls with exactly the fuel the person was shown
 ```
+
+Without `pick`, `makeModelCall` picks once itself; either way the returned function carries the pick as `ask.fuel`, and `onUsage` gets `fuel` (which one answered) and `unit` (`usd`, `credits`, or `none` when the person is not charged per call), so an app that prices usage as the person's own spend checks `unit` first.
 
 - Without `fuel`, nothing changes: the key, as before.
 - **A choice is kept.** If the person chose an endpoint and it is not answering, the call fails at once (`no_source`); it never switches to a key that costs money. Automatic falls back to the key, and `fuelLine` says so before anything is sent.
+- `pickFuel` asks every endpoint at once, waits for none longer than 3 s (`timeoutMs`), and takes the first ready one in the app's order as soon as it is known.
 - `ByokPanel` shows an **AI fuel** section (Automatic, each endpoint with whether it answers now, your own key) only when the store offers fuel. A host mounting byok's schema passes `byokSchema({ fuel })` to get the `fuel.source` field in its own form, and `fromSection({ ..., fuel })`.
 - The endpoint speaks a small public wire, `fuel/1`: `GET hello` (a label, the unit a run is counted in, a balance) and `POST complete` (an AI SDK UI message stream). Its errors arrive as byok's codes; its own words are never shown. Spec and a minimal server: [docs/endpoint.md](docs/endpoint.md).
 - A source is any object with `id`, `probe()` and `modelCall()` (`FuelSource`), so an app can bring its own.
 - Limits that must bind (a spend cap per page, which pages may use it, revoking one) live in the endpoint, which sees the request's `Origin`; a limit in page code is one the page can remove.
+- The prompt goes to the endpoint, so a host's privacy notice covers that flow as it covers the call to a service.
+
+**Upgrading from 0.1:** behaviour is unchanged without `fuel`. Types widen: `ModelCallErrorCode` gains `no_source`, and `Messages` gains the `fuel.*` and `error.no_source` keys, so a full translation typed `Messages`, or an exhaustive `switch` or `Record` over the codes, needs the new entries.
 
 ## Errors a person can act on
 

@@ -21,7 +21,7 @@ import type { DataProvider } from '@zodal/store';
 import { createLocalStorageProvider } from '@zodal/store-localstorage';
 import { CATALOG, servicesOf } from './catalog';
 import { DEFAULT_MESSAGES } from './messages';
-import type { FuelSource } from './fuel';
+import { checkFuelIds, fuelChoices, type FuelSource } from './fuel';
 import { byokDefaults, byokSchema, FUEL_FIELD, fuelChoiceSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
 import { makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
 
@@ -155,8 +155,7 @@ function plainValuesOf(raw: Record<string, unknown>, catalog: Catalog, fuel: rea
   // The fuel choice is kept only when the app offers fuel; an id it no longer offers reads as 'auto'.
   if (fuel.length) {
     const parsed = fuelChoiceSchema.safeParse(raw[FUEL_FIELD]);
-    const known = ['auto', 'key', ...fuel.map((f) => f.id)];
-    values[FUEL_FIELD] = parsed.success && known.includes(parsed.data) ? parsed.data : 'auto';
+    values[FUEL_FIELD] = parsed.success && fuelChoices(fuel).includes(parsed.data) ? parsed.data : 'auto';
   }
   return values as ByokPlainValues;
 }
@@ -209,7 +208,9 @@ export function createByokStore({
     async save(patch) {
       for (const [name, value] of Object.entries(patch)) {
         if (name === FUEL_FIELD) {
-          fuelChoiceSchema.parse(value);
+          if (!fuel.length || !fuelChoices(fuel).includes(fuelChoiceSchema.parse(value))) {
+            throw new Error(`byok: "${String(value)}" is not an AI fuel this app offers`);
+          }
           continue;
         }
         if (!(PLAIN_FIELDS as readonly string[]).includes(name)) {
@@ -229,17 +230,6 @@ export function createByokStore({
     },
     forgetKey: (service) => keys.delete(keyField(service)),
   };
-}
-
-/** Fuel ids must be unique and must not be 'auto' or 'key', which the setting uses itself. */
-function checkFuelIds(fuel: readonly FuelSource[]): void {
-  const seen = new Set<string>();
-  for (const { id } of fuel) {
-    if (!fuelChoiceSchema.safeParse(id).success || id === 'auto' || id === 'key' || seen.has(id)) {
-      throw new Error(`byok: a fuel source's id must be unique, short, and not 'auto' or 'key' (got "${id}")`);
-    }
-    seen.add(id);
-  }
 }
 
 /** `'ai'`, `'ai.'` and `' ai '` are the same prefix. */

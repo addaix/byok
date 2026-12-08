@@ -76,6 +76,8 @@ const ENGLISH = {
   'fuel.line': '{label}: {state}',
   'fuel.included': 'included, no extra spend',
   'fuel.not_ready': 'not answering',
+  'fuel.no_key': 'no key set',
+  'fuel.no_credit': 'no credit left',
   'fuel.checking': 'checking…',
   'fuel.credits': 'about {credits} credits',
   'fuel.balance': ' ({balance} left)',

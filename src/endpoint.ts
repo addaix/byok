@@ -9,34 +9,41 @@
  *   an AI SDK UI message stream (server-sent events) of text parts, ending in `finish` or `error`.
  *
  * Who may call is the endpoint's business (an allowlist of pages, a login, a balance); the page
- * sends no key and no byok setting. Cookies go only to an endpoint on the page's own site
- * (`credentials: 'same-origin'`), where they are the page's own login; another origin gets none.
- * The endpoint's own error words are never shown or kept: only its code. Its text answer is data:
- * a page parses or displays it as text, never as HTML. Plain `fetch`, no AI SDK: entry `@addaix/byok`.
+ * sends no key and no byok setting, but it does send the prompt, which may hold personal data.
+ * Cookies go only to an endpoint on the page's own site (`credentials: 'same-origin'`), where they
+ * are the page's own login; another origin gets none. The endpoint's own error words are never
+ * shown or kept: only its code. Its label is shortened and its answer is data: a page parses or
+ * displays it as text, never as HTML. Plain `fetch`, no AI SDK: entry `@addaix/byok`.
  */
 import { codeFor, plainError } from './errors';
-import { resolveMessages, type MessagesInput } from './messages';
 import type { FuelSource, FuelStatus, FuelUnit, SourceCallOptions } from './fuel';
+import { resolveMessages, type MessagesInput } from './messages';
 import { isAbort, ModelCallError, type ModelCall, type ModelCallErrorCode } from './types';
 
 /** The wire version this client speaks. */
 export const FUEL_WIRE = 'fuel/1';
 
-const CODES: ReadonlySet<string> = new Set<ModelCallErrorCode>([
-  'no_key', 'bad_key', 'no_credit', 'rate_limit', 'model', 'busy', 'network', 'cut_off', 'declined', 'failed', 'no_source',
+/**
+ * The codes an endpoint may send. The key codes (`no_key`, `bad_key`) are not among them: the page
+ * holds no key for an endpoint, so they would send the person to fix something that is not there.
+ */
+const ENDPOINT_CODES: ReadonlySet<string> = new Set<ModelCallErrorCode>([
+  'no_credit', 'rate_limit', 'model', 'busy', 'network', 'cut_off', 'declined', 'failed', 'no_source',
 ]);
 const UNITS: ReadonlySet<string> = new Set<FuelUnit>(['usd', 'credits', 'none']);
+/** Longest label taken from an endpoint (its text, shown on the page). */
+export const MAX_LABEL_LENGTH = 40;
 
 export interface EndpointSourceOptions {
   /** The endpoint's base address: `/api/fuel` (a relay on the app's own site), `http://localhost:8080/fuel` (a helper on this machine). */
   url: string;
   /** What the person's choice stores (default `'endpoint'`); unique among an app's sources. */
   id?: string;
-  /** How the page names it; default: the label the endpoint's hello gives, else the id. */
+  /** How the page names it; default: the label the endpoint's hello gives (shortened), else the id. */
   label?: string;
   /** How long a hello may take before the endpoint counts as not answering (default 1500 ms). */
   probeTimeoutMs?: number;
-  /** How long a hello's answer is reused (default 30 s); a failed call forgets it. */
+  /** How long a ready hello is reused (default 30 s). A hello that failed is never reused. */
   probeTtlMs?: number;
   /** Replaces the network (tests). */
   fetch?: typeof globalThis.fetch;
@@ -52,35 +59,58 @@ function timed(ms: number, outer?: AbortSignal): { signal: AbortSignal; done: ()
   return { signal: controller.signal, done: () => (clearTimeout(timer), outer?.removeEventListener('abort', onOuter)) };
 }
 
-/** Each JSON event of a server-sent event stream, as it arrives. Comment frames are skipped. */
+/** An event whose data is not JSON: the stream cannot be trusted past it. */
+class BadEvent extends Error {}
+
+/**
+ * Each event of a server-sent event stream, as it arrives: the `data:` lines of one event joined,
+ * parsed as JSON. Comment lines and `[DONE]` are skipped; lines end in LF, CRLF or CR. The reader is
+ * cancelled when the caller stops early, so the endpoint sees the request closed.
+ */
 async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<string, unknown>> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  const parse = (line: string): Record<string, unknown> | undefined => {
-    if (!line.startsWith('data:')) return undefined;
-    const data = line.slice(5).trim();
-    if (!data || data === '[DONE]') return undefined;
+  let data: string[] = [];
+  let finished = false;
+  const dispatch = (): Record<string, unknown> | undefined => {
+    const text = data.join('\n');
+    data = [];
+    if (!text.trim() || text.trim() === '[DONE]') return undefined;
+    let value: unknown;
     try {
-      const value: unknown = JSON.parse(data);
-      return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+      value = JSON.parse(text);
     } catch {
-      return undefined;
+      throw new BadEvent();
     }
+    if (typeof value !== 'object' || value === null) throw new BadEvent();
+    return value as Record<string, unknown>;
   };
   try {
     for (;;) {
       const { value, done } = await reader.read();
       buffer += decoder.decode(value, { stream: !done });
-      const lines = buffer.split(/\r?\n/);
+      // A lone CR at the very end may be half of a CRLF: keep it for the next chunk.
+      const lines = buffer.split(/\r\n|\r(?!$)|\n/);
       buffer = done ? '' : lines.pop()!;
-      for (const line of lines) {
-        const event = parse(line);
-        if (event) yield event;
+      for (const raw of lines) {
+        const line = raw.replace(/\r$/, '');
+        if (line === '') {
+          const event = dispatch();
+          if (event) yield event;
+        } else if (line.startsWith('data:')) {
+          data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
+        } // other fields (event:, id:, retry:) and comments (":") are not used by this wire
       }
-      if (done) return;
+      if (done) {
+        const event = dispatch(); // a last event without its blank line
+        if (event) yield event;
+        finished = true;
+        return;
+      }
     }
   } finally {
+    if (!finished) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
@@ -88,23 +118,38 @@ async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<
 /** A number, or undefined. */
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
+/** An endpoint's label as the page may show it: no control characters, short. */
+function cleanLabel(text: unknown): string | undefined {
+  if (typeof text !== 'string') return undefined;
+  // eslint-disable-next-line no-control-regex
+  const clean = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  return clean.length > MAX_LABEL_LENGTH ? `${clean.slice(0, MAX_LABEL_LENGTH - 1)}…` : clean;
+}
+
 /** AI fuel from an endpoint speaking `fuel/1`. */
 export function endpointSource(options: EndpointSourceOptions): FuelSource {
   const { url, id = 'endpoint', probeTimeoutMs = 1500, probeTtlMs = 30_000 } = options;
   const base = url.replace(/\/+$/, '');
   const fetcher = options.fetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
-  let remembered: { status: FuelStatus; at: number } | undefined;
-  const nameOf = () => options.label ?? (remembered?.status.label || id);
+  /** The last ready hello, and when; a failure clears it. */
+  let ready: { status: Extract<FuelStatus, { ready: true }>; at: number } | undefined;
+  /** The label last heard, kept for error sentences after `ready` is cleared. */
+  let heard: string | undefined;
+  let inFlight: Promise<FuelStatus> | undefined;
+  let generation = 0; // a hello started before a failed call must not bring `ready` back
+  const nameOf = () => options.label ?? heard ?? id;
 
   async function hello(signal?: AbortSignal): Promise<FuelStatus> {
-    const fallback = options.label ?? id;
+    const fallback = nameOf();
     const { signal: bounded, done } = timed(probeTimeoutMs, signal);
     try {
       const res = await fetcher(`${base}/hello`, { signal: bounded, credentials: 'same-origin', headers: { accept: 'application/json' } });
       if (!res.ok) return { ready: false, label: fallback, code: res.status === 402 ? 'no_credit' : 'no_source' };
       const fuel = ((await res.json()) as { fuel?: Record<string, unknown> } | null)?.fuel;
       if (!fuel || fuel.wire !== FUEL_WIRE) return { ready: false, label: fallback, code: 'no_source' };
-      const label = options.label ?? (typeof fuel.label === 'string' && fuel.label.trim() ? fuel.label.trim() : fallback);
+      heard = cleanLabel(fuel.label) ?? heard;
+      const label = options.label ?? heard ?? id;
       const unit = typeof fuel.unit === 'string' && UNITS.has(fuel.unit) ? (fuel.unit as FuelUnit) : 'usd';
       const balance = num(fuel.balance);
       if (unit === 'credits' && balance !== undefined && balance <= 0) return { ready: false, label, code: 'no_credit' };
@@ -118,19 +163,34 @@ export function endpointSource(options: EndpointSourceOptions): FuelSource {
 
   return {
     id,
-    async probe({ signal, fresh = false } = {}) {
-      if (!fresh && remembered && Date.now() - remembered.at < probeTtlMs) return remembered.status;
-      const status = await hello(signal);
-      remembered = { status, at: Date.now() };
-      return status;
+    probe({ signal, fresh = false } = {}) {
+      if (!fresh && ready && Date.now() - ready.at < probeTtlMs) return Promise.resolve(ready.status);
+      // One hello at a time, shared by every caller that does not bring its own signal.
+      if (!signal && inFlight) return inFlight;
+      const started = generation;
+      const asked = hello(signal).then((status) => {
+        if (status.ready && !signal?.aborted && started === generation) ready = { status, at: Date.now() };
+        else if (!status.ready) ready = undefined; // a failure is never reused
+        return status;
+      });
+      if (!signal) {
+        inFlight = asked;
+        void asked.finally(() => {
+          if (inFlight === asked) inFlight = undefined;
+        });
+      }
+      return asked;
     },
 
     modelCall({ model, system, maxOutputTokens, onUsage, messages }: SourceCallOptions = {}): ModelCall {
-      const fail = (code: ModelCallErrorCode, status?: number) => {
-        remembered = undefined; // ask again next time
-        return plainError(code, { name: nameOf() }, { model: model ?? '', status, messages });
-      };
       return async (prompt, { signal } = {}) => {
+        const unit = ready?.status.unit; // what the person was told, when the call started
+        const fail = (code: ModelCallErrorCode, status?: number) => {
+          const name = nameOf();
+          ready = undefined; // ask again next time
+          generation += 1;
+          return plainError(code, { name }, { model: model ?? '', status, messages });
+        };
         const body = {
           wire: FUEL_WIRE,
           prompt,
@@ -149,7 +209,7 @@ export function endpointSource(options: EndpointSourceOptions): FuelSource {
           });
         } catch (error) {
           if (isAbort(error) || signal?.aborted) throw cancelled(messages);
-          throw fail('no_source');
+          throw fail('network'); // a dropped connection; a dead endpoint shows at the next hello
         }
         if (!res.ok) {
           let said: { code?: unknown } = {};
@@ -158,17 +218,20 @@ export function endpointSource(options: EndpointSourceOptions): FuelSource {
           } catch {
             // no JSON: the status says it
           }
-          if (typeof said.code === 'string' && CODES.has(said.code)) throw fail(said.code as ModelCallErrorCode, res.status);
-          throw fail(res.status === 401 || res.status === 403 ? 'no_source' : codeFor(res.status, ''), res.status);
+          if (typeof said.code === 'string' && ENDPOINT_CODES.has(said.code)) throw fail(said.code as ModelCallErrorCode, res.status);
+          const status = res.status;
+          throw fail(status === 401 || status === 403 || status === 404 ? 'no_source' : codeFor(status, ''), status);
         }
         if (!res.body) throw fail('failed', res.status);
         let text = '';
         try {
           for await (const event of events(res.body)) {
-            if (event.type === 'text-delta' && typeof event.delta === 'string') text += event.delta;
-            else if (event.type === 'error') {
+            if (event.type === 'text-delta') {
+              if (typeof event.delta !== 'string') throw fail('failed');
+              text += event.delta;
+            } else if (event.type === 'error') {
               // The endpoint's own words (errorText) are never shown: only its code.
-              throw fail(typeof event.code === 'string' && CODES.has(event.code) ? (event.code as ModelCallErrorCode) : 'failed');
+              throw fail(typeof event.code === 'string' && ENDPOINT_CODES.has(event.code) ? (event.code as ModelCallErrorCode) : 'failed');
             } else if (event.type === 'finish') {
               const meta = (event.messageMetadata ?? {}) as Record<string, unknown>;
               const usage = (meta.usage ?? {}) as Record<string, unknown>;
@@ -176,7 +239,7 @@ export function endpointSource(options: EndpointSourceOptions): FuelSource {
                 inputTokens: num(usage.inputTokens) ?? 0,
                 outputTokens: num(usage.outputTokens) ?? 0,
                 cost: num(meta.cost),
-                unit: remembered?.status.ready ? remembered.status.unit : undefined,
+                unit,
                 fuel: id,
                 model: typeof meta.model === 'string' ? meta.model : undefined,
               });
@@ -184,11 +247,12 @@ export function endpointSource(options: EndpointSourceOptions): FuelSource {
               if (reason === 'length') throw fail('cut_off');
               if (reason === 'content-filter') throw fail('declined');
               if (reason !== 'stop' || !text.trim()) throw fail('failed');
-              return text;
+              return text; // leaving the loop cancels the rest of the stream
             }
           }
         } catch (error) {
           if (error instanceof ModelCallError) throw error;
+          if (error instanceof BadEvent) throw fail('failed');
           if (isAbort(error) || signal?.aborted) throw cancelled(messages);
           throw fail('network');
         }

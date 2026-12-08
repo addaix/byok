@@ -15,7 +15,7 @@ import { APICallError, generateText, RetryError, type LanguageModel } from 'ai';
 import { CATALOG, modelChoice, serviceInfo } from './catalog';
 import { codeFor, plainError } from './errors';
 import { resolveMessages, type MessagesInput } from './messages';
-import { pickFuel, type FuelUsage } from './fuel';
+import { pickFuel, type FuelPick, type FuelUsage } from './fuel';
 import type { ByokSettings } from './store';
 import { anthropic } from './services/anthropic';
 import { google } from './services/google';
@@ -186,25 +186,46 @@ export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): 
   };
 }
 
+export interface MakeModelCallOptions extends ModelCallOptions {
+  /**
+   * The fuel to use, as `pickFuel` gave it: pass the pick the page showed the person ("included,
+   * no extra spend") so the call uses exactly that fuel. Left out, the fuel is picked here.
+   */
+  pick?: FuelPick;
+  /** Cancels the pick (the probes) when it is made here. */
+  signal?: AbortSignal;
+}
+
 /**
  * The model function for what the settings say (reads them once, now; their catalog unless given).
  *
- * When the settings offer AI fuel sources (`fuel`), the fuel is picked once, here (`pickFuel`), so
- * a run never changes what pays halfway: the source the person chose, or, on automatic, the first
- * one that answers, else the person's own key. A chosen source that is not answering is a
- * `ModelCallError` ('no_source') at once, never a silent switch to a paid key.
+ * When the settings offer AI fuel sources (`fuel`), the fuel is picked once (`pickFuel`, here or
+ * by the caller through `pick`), so a run never changes what pays halfway: the source the person
+ * chose, or, on automatic, the first one that answers, else the person's own key. A chosen source
+ * that is not answering is a `ModelCallError` at once ('no_source'), never a silent switch to a
+ * paid key. The returned function carries the pick as `fuel`.
  */
-export async function makeModelCall(settings: ByokSettings, options: ModelCallOptions = {}): Promise<ModelCall> {
+export async function makeModelCall(settings: ByokSettings, options: MakeModelCallOptions = {}): Promise<ModelCall & { fuel?: FuelPick }> {
+  const { pick: given, signal, ...callOptions } = options;
+  options = callOptions;
   if (settings.fuel?.length) {
-    const pick = await pickFuel(settings, { messages: options.messages });
+    const pick = given ?? (await pickFuel(settings, { messages: options.messages, signal }));
     if (pick.source) {
       if (!pick.status.ready) throw plainError(pick.status.code, { name: pick.status.label }, { messages: options.messages });
       const values = await settings.values();
       const catalog = options.catalog ?? settings.catalog;
       const model = values['text.model'] ? modelChoice(values['text.service'], values['text.model'], catalog).id : undefined;
       const { maxOutputTokens, onUsage, messages, system } = options;
-      return pick.source.modelCall({ model, system, maxOutputTokens, onUsage, messages });
+      return Object.assign(pick.source.modelCall({ model, system, maxOutputTokens, onUsage, messages }), { fuel: pick });
     }
+    // the key, picked here or by the caller: today's call, with its id on onUsage
+    const onUsage = options.onUsage;
+    const keyed = modelCall(await choiceFrom(settings), {
+      catalog: settings.catalog,
+      ...options,
+      ...(onUsage ? { onUsage: (u: FuelUsage) => onUsage({ ...u, fuel: pick.id, unit: 'usd' }) } : {}),
+    });
+    return Object.assign(keyed, { fuel: pick });
   }
   return modelCall(await choiceFrom(settings), { catalog: settings.catalog, ...options });
 }

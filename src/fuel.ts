@@ -16,7 +16,7 @@ import type { ModelCall, ModelCallErrorCode } from './types';
 
 /**
  * What a run is counted in: dollars, credits, or `'none'` when this call is funded by something
- * other than a per-call charge to the person (an operator's relay, a plan the person already has).
+ * other than a per-call charge to the person, such as an operator's relay or a flat allowance.
  */
 export type FuelUnit = 'usd' | 'credits' | 'none';
 
@@ -85,25 +85,49 @@ async function keyStatus(settings: ByokSettings, messages?: MessagesInput): Prom
   return (await settings.revealKey(service)) ? { ready: true, label, unit: 'usd' } : { ready: false, label, code: 'no_key' };
 }
 
+/** How long `pickFuel` waits for one source's probe before counting it as not answering. */
+export const PICK_TIMEOUT_MS = 3000;
+
+/** Fuel ids must be unique, short, and not 'auto' or 'key', which the setting uses itself. */
+export function checkFuelIds(fuel: readonly { id: string }[]): void {
+  const seen = new Set<string>();
+  for (const { id } of fuel) {
+    if (typeof id !== 'string' || !/^[\w.-]{1,64}$/.test(id) || id === AUTO_FUEL || id === KEY_FUEL || seen.has(id)) {
+      throw new Error(`byok: a fuel source's id must be unique, 1-64 letters, digits, '.', '-' or '_', and not 'auto' or 'key' (got "${String(id)}")`);
+    }
+    seen.add(id);
+  }
+}
+
+/** The values `fuel.source` may hold for these sources. */
+export const fuelChoices = (fuel: readonly { id: string }[]): string[] => [AUTO_FUEL, ...fuel.map((f) => f.id), KEY_FUEL];
+
 /**
- * Which fuel a call made now would use. Never throws (a source's probe that throws counts as not
- * answering).
+ * Which fuel a call made now would use. Never throws, and never waits longer than `timeoutMs` for
+ * a source (a probe that throws, or does not answer in time, counts as not answering).
  *
  * - The setting `fuel.source` names a source: that one only. Not ready is not ready; it never
  *   falls back to something that costs money.
  * - `'key'`, or no sources offered: the key, without asking any source.
  * - `'auto'` (the default) or an id the app no longer offers: the sources are asked all at once,
- *   the first ready one in the app's order is picked; else the key.
+ *   and the first ready one in the app's order is picked as soon as it is known; else the key.
+ *
+ * Pass the pick to `makeModelCall(settings, { pick })` to call with the fuel the page showed.
  */
-export async function pickFuel(settings: ByokSettings, { signal, fresh, messages }: { signal?: AbortSignal; fresh?: boolean; messages?: MessagesInput } = {}): Promise<FuelPick> {
+export async function pickFuel(
+  settings: ByokSettings,
+  { signal, fresh, messages, timeoutMs = PICK_TIMEOUT_MS }: { signal?: AbortSignal; fresh?: boolean; messages?: MessagesInput; timeoutMs?: number } = {},
+): Promise<FuelPick> {
   const sources = settings.fuel ?? [];
   const choice = (await settings.values())['fuel.source'] ?? AUTO_FUEL;
-  const probe = async (source: FuelSource): Promise<FuelStatus> => {
-    try {
-      return await source.probe({ signal, fresh });
-    } catch {
-      return { ready: false, label: source.id, code: 'no_source' };
-    }
+  const probe = (source: FuelSource): Promise<FuelStatus> => {
+    const down: FuelStatus = { ready: false, label: source.id, code: 'no_source' };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<FuelStatus>((resolve) => (timer = setTimeout(() => resolve(down), timeoutMs)));
+    const asked = Promise.resolve()
+      .then(() => source.probe({ signal, fresh }))
+      .catch(() => down);
+    return Promise.race([asked, late]).finally(() => clearTimeout(timer));
   };
   const key = async (tried: FuelPick['tried']): Promise<FuelPick> => {
     const status = await keyStatus(settings, messages);
@@ -115,10 +139,13 @@ export async function pickFuel(settings: ByokSettings, { signal, fresh, messages
     const status = await probe(chosen);
     return { id: chosen.id, status, tried: [{ id: chosen.id, status }], source: chosen };
   }
-  const statuses = await Promise.all(sources.map(probe));
-  const tried = sources.map((s, i) => ({ id: s.id, status: statuses[i]! }));
-  const first = sources.findIndex((_, i) => statuses[i]!.ready);
-  if (first >= 0) return { id: sources[first]!.id, status: statuses[first]!, tried, source: sources[first] };
+  const asked = sources.map(probe); // all at once
+  const tried: { id: string; status: FuelStatus }[] = [];
+  for (const [i, source] of sources.entries()) {
+    const status = await asked[i]!; // in the app's order: the first ready one wins
+    tried.push({ id: source.id, status });
+    if (status.ready) return { id: source.id, status, tried, source };
+  }
   return key(tried);
 }
 
@@ -132,7 +159,11 @@ export function fuelState(
   { cost, messages, ...numbers }: { cost?: number | null; messages?: MessagesInput } & NumberOptions = {},
 ): string {
   const words = resolveMessages(messages);
-  if (!status.ready) return words['fuel.not_ready'];
+  if (!status.ready) {
+    if (status.code === 'no_key') return words['fuel.no_key'];
+    if (status.code === 'no_credit') return words['fuel.no_credit'];
+    return words['fuel.not_ready'];
+  }
   if (status.unit === 'none') return words['fuel.included'];
   if (status.unit === 'credits') {
     const amount = cost == null ? words['cost.not_estimated'] : say(words, 'fuel.credits', { credits: Math.ceil(cost) });

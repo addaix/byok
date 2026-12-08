@@ -115,7 +115,10 @@ describe('endpointSource', () => {
       [() => ({ status: 400, json: { error: 'x', code: 'model' } }), 'model'],
       [() => ({ status: 200, stream: textStream('half an answer', {}, 'length') }), 'cut_off'],
       [() => ({ status: 200, stream: sse({ type: 'text-delta', delta: 'no finish' }) }), 'network'],
-      [() => new TypeError('Failed to fetch'), 'no_source'],
+      [() => new TypeError('Failed to fetch'), 'network'], // a dropped connection, not a dead endpoint
+      [() => ({ status: 404, json: {} }), 'no_source'], // a wrong address
+      [() => ({ status: 401, json: { error: 'x', code: 'bad_key' } }), 'no_source'], // no key to fix here
+      [() => ({ status: 200, stream: 'data: {"type":"text-delta","delta":"The answer is "}\n\ndata: {not json\n\n' + sse({ type: 'finish', finishReason: 'stop' }) }), 'failed'],
     ];
     for (const [complete, code] of cases) {
       const source = endpointSource({ url: '/fuel', label: 'The helper', fetch: fakeEndpoint({ complete }).fetch });
@@ -128,6 +131,59 @@ describe('endpointSource', () => {
       expect(error?.message).toContain('The helper');
       expect(error?.message).not.toMatch(/secret|internals|slow down|allowed page|boom/);
     }
+  });
+
+  it('reads events the way server-sent events are written: data lines joined, CR line ends', async () => {
+    const multi = 'data: {"type":"text-delta",\ndata: "delta":"two lines"}\n\n' + sse({ type: 'finish', finishReason: 'stop' });
+    const cr = sse({ type: 'text-delta', delta: 'bare' }, { type: 'finish', finishReason: 'stop' }).replace(/\n/g, '\r');
+    for (const [stream, text] of [[multi, 'two lines'], [cr, 'bare']] as const) {
+      const source = endpointSource({ url: '/fuel', fetch: fakeEndpoint({ complete: () => ({ status: 200, stream }) }).fetch });
+      expect(await source.modelCall()('hi')).toBe(text);
+    }
+  });
+
+  it('closes the stream when it stops reading early, so the endpoint stops working', async () => {
+    let cancelled = false;
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(encoder.encode(sse({ type: 'text-delta', delta: 'x' }, { type: 'error', code: 'busy' }).replace('data: [DONE]\n\n', '')));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetch = (async (input: RequestInfo | URL) =>
+      String(input).endsWith('/hello') ? new Response('{}') : new Response(body, { status: 200 })) as typeof globalThis.fetch;
+    await expect(endpointSource({ url: '/fuel', fetch }).modelCall()('hi')).rejects.toMatchObject({ code: 'busy' });
+    expect(cancelled).toBe(true);
+  });
+
+  it('never keeps a failed or cancelled hello, and shares one in flight', async () => {
+    const ep = fakeEndpoint();
+    const source = endpointSource({ url: '/fuel', fetch: ep.fetch });
+    const controller = new AbortController();
+    controller.abort();
+    expect(await source.probe({ signal: controller.signal })).toMatchObject({ ready: false });
+    expect(await source.probe()).toMatchObject({ ready: true }); // asked again, not the cancelled answer
+    const fresh = endpointSource({ url: '/fuel', fetch: ep.fetch });
+    const before = ep.seen.length;
+    await Promise.all([fresh.probe(), fresh.probe(), fresh.probe()]);
+    expect(ep.seen.length - before).toBe(1);
+  });
+
+  it("shortens an endpoint's label and drops its control characters, and names it in errors after a failure", async () => {
+    const long = fakeEndpoint({
+      hello: { fuel: { wire: FUEL_WIRE, label: 'Team\u0007 relay\n' + 'x'.repeat(80), unit: 'none' } },
+      complete: () => ({ status: 503, json: {} }),
+    });
+    const source = endpointSource({ url: '/fuel', fetch: long.fetch });
+    const status = await source.probe();
+    expect(status.label.startsWith('Team relay x')).toBe(true);
+    expect(status.label.length).toBeLessThanOrEqual(40);
+    expect(status.label).not.toMatch(/[\u0000-\u001f]/);
+    const error = (await source.modelCall()("hi").catch((e: unknown) => e)) as Error;
+    expect(error.message).toContain('Team relay');
   });
 
   it('stays an AbortError when cancelled', async () => {
@@ -191,13 +247,45 @@ describe('pickFuel and makeModelCall', () => {
     await store.save({ 'fuel.source': 'key' });
     expect((await pickFuel(store)).id).toBe('key');
     expect(ep.seen).toHaveLength(0);
-    await store.save({ 'fuel.source': 'gone' });
-    expect((await store.values())['fuel.source']).toBe('auto');
+    await expect(store.save({ 'fuel.source': 'gone' })).rejects.toThrow(/not an AI fuel this app offers/);
+    // a choice saved when the app offered a source it no longer offers reads as automatic
+    const config = createInMemoryProvider<ValuesRecord>([]);
+    const secrets = dataProviderSecretBackend(createInMemoryProvider<SecretRecord>([]));
+    await createByokStore({ config, secrets, fuel: [up(), endpointSource({ url: '/x', id: 'gone' })] }).save({ 'fuel.source': 'gone' });
+    expect((await createByokStore({ config, secrets, fuel: [up()] }).values())['fuel.source']).toBe('auto');
+  });
+
+  it('waits for no source longer than its deadline, and takes the first ready one in order without waiting for the rest', async () => {
+    const hangs: FuelSource = { id: 'slow', probe: () => new Promise(() => undefined), modelCall: () => async () => '' };
+    const store = storeWith([hangs, up()]);
+    const started = Date.now();
+    const pick = await pickFuel(store, { timeoutMs: 50 });
+    expect(pick.id).toBe('helper');
+    expect(pick.tried[0]).toMatchObject({ id: 'slow', status: { ready: false, code: 'no_source' } });
+    expect(Date.now() - started).toBeLessThan(1000);
+    const first = storeWith([up(), hangs]);
+    const quick = Date.now();
+    expect((await pickFuel(first, { timeoutMs: 5000 })).id).toBe('helper');
+    expect(Date.now() - quick).toBeLessThan(1000);
+    const throws: FuelSource = { id: 'boom', probe: () => Promise.reject(new Error('x')), modelCall: () => async () => '' };
+    expect((await pickFuel(storeWith([throws]))).tried[0]!.status).toMatchObject({ ready: false });
+  });
+
+  it('calls with the pick the page showed, and says which on the call', async () => {
+    const ep = fakeEndpoint();
+    const store = storeWith([endpointSource({ url: '/fuel', id: 'helper', fetch: ep.fetch })]);
+    const shown = await pickFuel(store);
+    const ask = await makeModelCall(store, { pick: shown });
+    expect(ask.fuel).toBe(shown);
+    expect(ep.seen.filter((s) => s.url.endsWith('/hello'))).toHaveLength(1); // not asked again
+    expect(await ask('hi')).toBe('the answer');
   });
 
   it('refuses fuel ids that collide with the setting\'s own words or with each other', () => {
     expect(() => storeWith([up(), up()])).toThrow(/unique/);
     expect(() => storeWith([endpointSource({ url: '/x', id: 'key' })])).toThrow(/'auto' or 'key'/);
+    expect(() => byokSchema({ fuel: [{ id: 'auto', label: 'x' }] })).toThrow(/'auto' or 'key'/);
+    expect(() => byokSchema({ fuel: [{ id: '', label: 'x' }] })).toThrow();
   });
 
   it('reads the choice from a host section too, and the host schema offers it only when there is fuel', async () => {
@@ -217,5 +305,7 @@ describe('fuelLine', () => {
     expect(fuelLine({ status: { ready: true, label: 'Your Anthropic key', unit: 'usd' } })).toBe('Your Anthropic key: cost not estimated');
     expect(fuelLine({ status: { ready: true, label: 'Credits', unit: 'credits', balance: 212.4 } }, { cost: 2.2 })).toBe('Credits: about 3 credits (212 left)');
     expect(fuelLine({ status: { ready: false, label: 'The helper', code: 'no_source' } })).toBe('The helper: not answering');
+    expect(fuelLine({ status: { ready: false, label: 'Your Anthropic key', code: 'no_key' } })).toBe('Your Anthropic key: no key set');
+    expect(fuelLine({ status: { ready: false, label: 'Credits', code: 'no_credit' } })).toBe('Credits: no credit left');
   });
 });

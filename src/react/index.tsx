@@ -303,11 +303,18 @@ export interface FuelFieldProps {
  */
 export function FuelField({ sources, value, onChange, messages, Button = DefaultButton }: FuelFieldProps) {
   const words = resolveMessages(messages);
+  const name = `byok-fuel-${React.useId()}`; // two panels on a page are two groups
   const [statuses, setStatuses] = React.useState<Record<string, FuelStatus>>({});
+  // Keyed on the ids, so a host's inline array does not ask again on every render.
+  const ids = sources.map((s) => s.id).join('\n');
+  const current = React.useRef(sources);
+  current.current = sources;
+  const asked = React.useRef(0); // only the latest check may show its answers
   const check = React.useCallback(
     async (fresh: boolean) => {
+      const mine = ++asked.current;
       const entries = await Promise.all(
-        sources.map(async (s): Promise<[string, FuelStatus]> => {
+        current.current.map(async (s): Promise<[string, FuelStatus]> => {
           try {
             return [s.id, await s.probe({ fresh })];
           } catch {
@@ -315,14 +322,18 @@ export function FuelField({ sources, value, onChange, messages, Button = Default
           }
         }),
       );
-      setStatuses(Object.fromEntries(entries));
+      if (mine === asked.current) setStatuses(Object.fromEntries(entries));
     },
-    [sources],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ids],
   );
-  React.useEffect(() => void check(false), [check]);
+  React.useEffect(() => {
+    void check(false);
+    return () => void (asked.current += 1); // answers after unmount are dropped
+  }, [check]);
   const option = (id: string, label: string, state?: string) => (
     <label key={id} className="byok-choice">
-      <input type="radio" name="byok-fuel" value={id} checked={value === id} onChange={() => void onChange(id)} />
+      <input type="radio" name={name} value={id} checked={value === id} onChange={() => void onChange(id)} />
       <span>{label}</span>
       {state !== undefined && <span className="byok-help"> {state}</span>}
     </label>

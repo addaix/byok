@@ -18,6 +18,7 @@
  */
 import { z } from 'zod';
 import { CATALOG, servicesOf } from './catalog';
+import { checkFuelIds } from './fuel';
 import { resolveMessages, say, type MessagesInput } from './messages';
 import type { Catalog, ServiceId } from './types';
 
@@ -81,6 +82,7 @@ export function byokSchema({
         .meta({ secret: true, title: say(words, 'key.label', { name: catalog[id]!.name }), order: 20 + i, facets: ['keys'], service: id }),
     ]),
   );
+  if (fuel?.length) checkFuelIds(fuel);
   const fuelField = fuel?.length
     ? {
         [FUEL_FIELD]: z
