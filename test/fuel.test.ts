@@ -12,6 +12,7 @@ import {
   FATAL_CODES,
   fromSection,
   fuelLine,
+  mostUsedWindow,
   FUEL_WIRE,
   pickFuel,
   type FuelSource,
@@ -295,6 +296,57 @@ describe('pickFuel and makeModelCall', () => {
     const shape = byokSchema({ fuel: [{ id: 'helper', label: 'The helper' }] }).shape as Record<string, { parse(v: unknown): unknown }>;
     expect(shape['fuel.source']!.parse(undefined)).toBe('auto');
     expect(() => shape['fuel.source']!.parse('nope')).toThrow();
+  });
+});
+
+describe('allowance', () => {
+  const later = Math.floor(Date.now() / 1000) + 86_400;
+  const earlier = Math.floor(Date.now() / 1000) - 60;
+
+  it('reads how much of a plan is used from the hello, leaving out what has reset and what is malformed', async () => {
+    const ep = fakeEndpoint({
+      hello: {
+        fuel: {
+          wire: FUEL_WIRE,
+          label: 'Laptop, work account',
+          unit: 'none',
+          allowance: {
+            asOf: 5,
+            windows: [
+              { window: 'seven_day', used: 0.42, resetsAt: later },
+              { window: 'five_hour', used: 0.9, resetsAt: earlier }, // reset since
+              { window: 'Bad Name!', used: 0.5 },
+              { window: 'opus', used: 'lots' },
+              { window: 'overflow', used: 7 },
+            ],
+          },
+        },
+      },
+    });
+    const source = endpointSource({ url: 'http://127.0.0.1:8790/api/tube', id: 'laptop-work', fetch: ep.fetch });
+    expect(await source.probe()).toEqual({
+      ready: true,
+      label: 'Laptop, work account',
+      unit: 'none',
+      allowance: { asOf: 5, windows: [{ window: 'seven_day', used: 0.42, resetsAt: later }, { window: 'overflow', used: 1 }] },
+    });
+  });
+
+  it('says nothing when the allowance is not a list of windows', async () => {
+    const ep = fakeEndpoint({ hello: { fuel: { wire: FUEL_WIRE, label: 'H', unit: 'none', allowance: { windows: 'x' } } } });
+    expect(await endpointSource({ url: 'http://h', fetch: ep.fetch }).probe()).toEqual({ ready: true, label: 'H', unit: 'none' });
+  });
+
+  it('shows the window closest to its limit beside an included fuel', () => {
+    const allowance = { windows: [{ window: 'seven_day', used: 0.42 }, { window: 'five_hour', used: 0.1 }] };
+    expect(fuelLine({ status: { ready: true, label: 'Laptop, work account', unit: 'none', allowance } })).toBe(
+      "Laptop, work account: included, no extra spend · 42% of this week's allowance used",
+    );
+    expect(mostUsedWindow({ windows: [{ window: 'five_hour', used: 0.95 }, { window: 'seven_day', used: 0.42 }] })?.window).toBe('five_hour');
+    expect(fuelLine({ status: { ready: true, label: 'Srv', unit: 'none', allowance: { windows: [{ window: 'seven_day_opus', used: 0.5 }] } } })).toBe(
+      'Srv: included, no extra spend · 50% of the seven day opus allowance used',
+    );
+    expect(mostUsedWindow(undefined)).toBeUndefined();
   });
 });
 

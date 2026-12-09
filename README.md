@@ -59,6 +59,7 @@ const ask = await makeModelCall(settings, { pick }); // calls with exactly the f
 Without `pick`, `makeModelCall` picks once itself; either way the returned function carries the pick as `ask.fuel`, and `onUsage` gets `fuel` (which one answered) and `unit` (`usd`, `credits`, or `none` when the person is not charged per call), so an app that prices usage as the person's own spend checks `unit` first.
 
 - Without `fuel`, nothing changes: the key, as before.
+- **How much of a plan is left.** An endpoint on a plan may say, in its hello, how much of each usage window is used (`allowance`, see `docs/endpoint.md`). `fuelLine`, `fuelState` and the panel then add the window closest to its limit: "Laptop, work account: included, no extra spend · 42% of this week's allowance used". `mostUsedWindow(status.allowance)` gives it to code that ranks several plans.
 - **A choice is kept.** If the person chose an endpoint and it is not answering, the call fails at once (`no_source`); it never switches to a key that costs money. Automatic falls back to the key, and `fuelLine` says so before anything is sent.
 - `pickFuel` asks every endpoint at once, waits for none longer than 3 s (`timeoutMs`), and takes the first ready one in the app's order as soon as it is known.
 - `ByokPanel` shows an **AI fuel** section (Automatic, each endpoint with whether it answers now, your own key) only when the store offers fuel. A host mounting byok's schema passes `byokSchema({ fuel })` to get the `fuel.source` field in its own form, and `fromSection({ ..., fuel })`.
