@@ -16,7 +16,7 @@
  * displays it as text, never as HTML. Plain `fetch`, no AI SDK: entry `@addaix/byok`.
  */
 import { codeFor, plainError } from './errors';
-import type { FuelSource, FuelStatus, FuelUnit, SourceCallOptions } from './fuel';
+import type { FuelAllowance, FuelSource, FuelStatus, FuelUnit, FuelWindow, SourceCallOptions } from './fuel';
 import { resolveMessages, type MessagesInput } from './messages';
 import { isAbort, ModelCallError, type ModelCall, type ModelCallErrorCode } from './types';
 
@@ -127,6 +127,34 @@ function cleanLabel(text: unknown): string | undefined {
   return clean.length > MAX_LABEL_LENGTH ? `${clean.slice(0, MAX_LABEL_LENGTH - 1)}…` : clean;
 }
 
+/** The most windows an allowance may list, and the longest window name kept. */
+const MAX_WINDOWS = 8;
+const MAX_WINDOW_NAME = 24;
+
+/**
+ * The hello's `allowance`, checked: windows with a plain name and a share from 0 to 1; a window
+ * that has reset since (`resetsAt` past) is left out, its figure no longer meaning anything.
+ */
+function cleanAllowance(value: unknown, now: number): FuelAllowance | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { asOf, windows } = value as { asOf?: unknown; windows?: unknown };
+  if (!Array.isArray(windows)) return undefined;
+  const kept: FuelWindow[] = [];
+  for (const w of windows.slice(0, MAX_WINDOWS)) {
+    if (!w || typeof w !== 'object') continue;
+    const { window, used, resetsAt } = w as Record<string, unknown>;
+    const share = num(used);
+    if (typeof window !== 'string' || !/^[a-z0-9_]+$/.test(window) || window.length > MAX_WINDOW_NAME) continue;
+    if (share === undefined) continue;
+    const resets = num(resetsAt);
+    if (resets !== undefined && resets * 1000 <= now) continue;
+    kept.push({ window, used: Math.min(Math.max(share, 0), 1), ...(resets === undefined ? {} : { resetsAt: resets }) });
+  }
+  if (!kept.length) return undefined;
+  const at = num(asOf);
+  return at === undefined ? { windows: kept } : { asOf: at, windows: kept };
+}
+
 /** AI fuel from an endpoint speaking `fuel/1`. */
 export function endpointSource(options: EndpointSourceOptions): FuelSource {
   const { url, id = 'endpoint', probeTimeoutMs = 1500, probeTtlMs = 30_000 } = options;
@@ -153,7 +181,14 @@ export function endpointSource(options: EndpointSourceOptions): FuelSource {
       const unit = typeof fuel.unit === 'string' && UNITS.has(fuel.unit) ? (fuel.unit as FuelUnit) : 'usd';
       const balance = num(fuel.balance);
       if (unit === 'credits' && balance !== undefined && balance <= 0) return { ready: false, label, code: 'no_credit' };
-      return balance === undefined ? { ready: true, label, unit } : { ready: true, label, unit, balance };
+      const allowance = cleanAllowance(fuel.allowance, Date.now());
+      return {
+        ready: true,
+        label,
+        unit,
+        ...(balance === undefined ? {} : { balance }),
+        ...(allowance === undefined ? {} : { allowance }),
+      };
     } catch {
       return { ready: false, label: fallback, code: 'no_source' };
     } finally {

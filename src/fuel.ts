@@ -20,9 +20,22 @@ import type { ModelCall, ModelCallErrorCode } from './types';
  */
 export type FuelUnit = 'usd' | 'credits' | 'none';
 
+/** One usage window of a plan: its name (`seven_day`, `five_hour`…), the share used (0 to 1), when it resets (Unix seconds). */
+export interface FuelWindow {
+  window: string;
+  used: number;
+  resetsAt?: number;
+}
+
+/** How much of a plan's usage windows is used, as the endpoint last heard it (`asOf`, Unix seconds). */
+export interface FuelAllowance {
+  asOf?: number;
+  windows: FuelWindow[];
+}
+
 /** Whether a fuel can answer now, and how the page should name it. */
 export type FuelStatus =
-  | { ready: true; label: string; unit: FuelUnit; balance?: number }
+  | { ready: true; label: string; unit: FuelUnit; balance?: number; allowance?: FuelAllowance }
   | { ready: false; label: string; code: ModelCallErrorCode };
 
 /** What a source's call reports when it is answered: tokens, and the cost in its unit when known. */
@@ -150,7 +163,29 @@ export async function pickFuel(
 }
 
 /**
- * What a fuel's status means for the next call, without its label: "included, no extra spend",
+ * The window of a plan that is closest to its limit, or undefined when none is known: the one to
+ * show, and the one that stops calls first.
+ */
+export function mostUsedWindow(allowance?: FuelAllowance): FuelWindow | undefined {
+  return allowance?.windows.reduce<FuelWindow | undefined>((top, w) => (!top || w.used > top.used ? w : top), undefined);
+}
+
+/** " · 42% of this week's allowance used", or '' when the status says nothing about it. */
+function allowanceText(status: FuelStatus, words: ReturnType<typeof resolveMessages>): string {
+  const top = status.ready ? mostUsedWindow(status.allowance) : undefined;
+  if (!top) return '';
+  const window =
+    top.window === 'seven_day'
+      ? words['fuel.window.week']
+      : top.window === 'five_hour'
+        ? words['fuel.window.five_hours']
+        : say(words, 'fuel.window.other', { name: top.window.replace(/_/g, ' ') });
+  return say(words, 'fuel.allowance', { percent: Math.round(top.used * 100), window });
+}
+
+/**
+ * What a fuel's status means for the next call, without its label: "included, no extra spend"
+ * (with " · 42% of this week's allowance used" when the endpoint says how much of a plan is used),
  * "about $0.03", "about 3 credits (212 left)", "not answering". `cost` is the estimate in the
  * fuel's unit (dollars for a key: `estimate(...).cost`), or null when unknown.
  */
@@ -164,7 +199,7 @@ export function fuelState(
     if (status.code === 'no_credit') return words['fuel.no_credit'];
     return words['fuel.not_ready'];
   }
-  if (status.unit === 'none') return words['fuel.included'];
+  if (status.unit === 'none') return `${words['fuel.included']}${allowanceText(status, words)}`;
   if (status.unit === 'credits') {
     const amount = cost == null ? words['cost.not_estimated'] : say(words, 'fuel.credits', { credits: Math.ceil(cost) });
     const left = status.balance == null ? '' : say(words, 'fuel.balance', { balance: Math.floor(status.balance) });
