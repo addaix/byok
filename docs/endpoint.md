@@ -25,7 +25,7 @@ A hello that fails, times out (1.5 s by default), answers anything but 200, or h
 
 ### `complete`
 
-The request: `prompt` (the whole prompt), `system` (optional), `model` (optional: a **hint**; use it when you know it, else your default), `maxOutputTokens` (optional).
+The request: `prompt` (the whole prompt, as text: `fuel/1` carries no pictures, so byok refuses a prompt with pictures with `no_vision` before it reaches the endpoint, and joins the text parts of any other prompt), `system` (optional), `model` (optional: a **hint**; use it when you know it, else your default), `maxOutputTokens` (optional).
 
 The answer is a stream of server-sent events, each a JSON object on `data:` lines (several `data:` lines of one event are joined, as the format says), ending with `data: [DONE]`:
 

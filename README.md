@@ -72,7 +72,7 @@ Without `pick`, `makeModelCall` picks once itself; either way the returned funct
 
 ## Errors a person can act on
 
-Every failure is a `ModelCallError` with a `code` and one fixed sentence: `no_key`, `bad_key`, `no_credit`, `rate_limit`, `model`, `busy`, `network`, `cut_off`, `declined`, `failed`, and `no_source` (a chosen AI fuel endpoint is not answering). The service's own error text is never passed on, because some services quote part of the key in it. A missing key fails at once, before any request. A cancelled call (`signal`) is an `AbortError`. `FATAL_CODES` are the ones after which retrying with the same settings cannot help. `isModelCallError(e)` checks by name and code, for code that may see two copies of byok.
+Every failure is a `ModelCallError` with a `code` and one fixed sentence: `no_key`, `bad_key`, `no_credit`, `rate_limit`, `model`, `busy`, `network`, `cut_off`, `declined`, `failed`, `no_source` (a chosen AI fuel endpoint is not answering), and `no_vision` (the prompt holds pictures and the chosen model, or an AI fuel endpoint, cannot read them). The service's own error text is never passed on, because some services quote part of the key in it. A missing key fails at once, before any request. A cancelled call (`signal`) is an `AbortError`. `FATAL_CODES` are the ones after which retrying with the same settings cannot help. `isModelCallError(e)` checks by name and code, for code that may see two copies of byok.
 
 ```ts
 import { isModelCallError } from '@addaix/byok';
@@ -94,6 +94,26 @@ import { estimate, formatCost, modelChoice } from '@addaix/byok';
 const model = modelChoice('anthropic', '');                       // the service's default
 const figure = estimate({ inputWords: 90_000, outputTokens: 4_000 }, model);
 `About ${figure.words} words, ${formatCost(figure.cost)}`;        // "... about $0.55" or "cost not estimated"
+```
+
+## Pictures
+
+A prompt can be parts instead of text: words and pictures (frames of a video, a screenshot), sent in one user message, unchanged, as the AI SDK's own file parts with an image media type.
+
+```ts
+const answer = await ask([
+  { type: 'text', text: 'What is happening in this frame?' },
+  { type: 'file', data: base64Png, mediaType: 'image/png' },   // or bytes, or a URL
+]);
+```
+
+A catalog model says whether it reads images (`vision: true`; every model in the default catalog does, and `visionModels(service)` lists them). When the chosen model cannot, the call fails at once, before any request, with `no_vision`; a custom model id is not known either way, so its call is sent and left to the service. An AI fuel endpoint (the `fuel/1` wire carries text only) refuses pictures the same way, and so does any `FuelSource` that does not set `parts: true`: such a source is handed the text alone, as before 0.4, so a source written for text prompts keeps working. **For `FuelSource` authors:** `ModelCall` now takes a `Prompt` (text or parts); a source keeps returning a text-only call (`TextModelCall`, `(prompt: string) => ...`) unless it sets `parts: true` and takes a `Prompt`. On automatic fuel the source is picked before the prompt is known, so a prompt with pictures that lands on a text-only source fails with `no_vision`; a host that sends pictures can pick `'key'` for that call (`makeModelCall(settings, { pick })`). `<ByokPanel needsVision />` marks the models that cannot read images in the model list.
+
+What pictures cost: `imageTokens(service, sizes)` applies each service's published rule (`IMAGE_TOKEN_RULES`, approximate), and `imageTokens` in a usage adds them to the estimate.
+
+```ts
+const tokens = imageTokens('anthropic', frames.map(({ width, height }) => ({ width, height })));
+estimate({ inputWords: 2_000, outputTokens: 500, imageTokens: tokens }, model);
 ```
 
 ## Where the settings live

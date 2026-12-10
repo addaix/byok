@@ -16,9 +16,9 @@
  * displays it as text, never as HTML. Plain `fetch`, no AI SDK: entry `@addaix/byok`.
  */
 import { codeFor, plainError } from './errors';
-import type { FuelAllowance, FuelSource, FuelStatus, FuelUnit, FuelWindow, SourceCallOptions } from './fuel';
+import type { FuelAllowance, FuelSource, FuelStatus, PromptFuelSource, FuelUnit, FuelWindow, SourceCallOptions } from './fuel';
 import { resolveMessages, type MessagesInput } from './messages';
-import { isAbort, ModelCallError, type ModelCall, type ModelCallErrorCode } from './types';
+import { isAbort, ModelCallError, promptNonText, promptText, type ModelCall, type ModelCallErrorCode } from './types';
 
 /** The wire version this client speaks. */
 export const FUEL_WIRE = 'fuel/1';
@@ -156,7 +156,7 @@ function cleanAllowance(value: unknown, now: number): FuelAllowance | undefined 
 }
 
 /** AI fuel from an endpoint speaking `fuel/1`. */
-export function endpointSource(options: EndpointSourceOptions): FuelSource {
+export function endpointSource(options: EndpointSourceOptions): PromptFuelSource {
   const { url, id = 'endpoint', probeTimeoutMs = 1500, probeTtlMs = 30_000 } = options;
   const base = url.replace(/\/+$/, '');
   const fetcher = options.fetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
@@ -226,12 +226,17 @@ export function endpointSource(options: EndpointSourceOptions): FuelSource {
           generation += 1;
           return plainError(code, { name }, { model: model ?? '', status, messages });
         };
+        // The fuel/1 wire carries text only: a prompt with pictures is refused here, at once,
+        // rather than sent without them.
+        // (Not `fail`: the source itself is fine, so its readiness stands.)
+        if (promptNonText(prompt).length) throw plainError('no_vision', { name: nameOf() }, { model: model ?? '', messages });
+        const words = promptText(prompt);
         const body = {
           wire: FUEL_WIRE,
-          prompt,
+          prompt: words,
           ...(system ? { system } : {}),
           ...(model ? { model } : {}),
-          ...(maxOutputTokens ? { maxOutputTokens: typeof maxOutputTokens === 'function' ? maxOutputTokens(prompt) : maxOutputTokens } : {}),
+          ...(maxOutputTokens ? { maxOutputTokens: typeof maxOutputTokens === 'function' ? maxOutputTokens(words) : maxOutputTokens } : {}),
         };
         let res: Response;
         try {

@@ -18,6 +18,7 @@ const ENGLISH = {
   'panel.service': 'AI service',
   'panel.model': 'Model',
   'panel.default_suffix': ' (default)',
+  'panel.no_vision_suffix': ' (cannot read images)',
   'panel.service_save_failed': 'Could not save the AI service.',
   'panel.model_save_failed': 'Could not save the model.',
   'panel.forgot': 'Forgot the {name} key.',
@@ -67,6 +68,7 @@ const ENGLISH = {
   'error.failed': 'The call to {name} failed.',
   'error.answered': '{sentence} It answered {status}.',
   'error.no_source': '{name} is not answering. Start it, or pick another AI fuel in Settings.',
+  'error.no_vision': '{name} cannot look at pictures with this choice. Pick a model or AI fuel that reads images in Settings.',
   // AI fuel: what pays for a call (shown only when the app offers more than the key)
   'fuel.title': 'AI fuel',
   'fuel.help': 'What pays for the AI. Automatic uses the first one that answers, then your own key.',

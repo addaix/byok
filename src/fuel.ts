@@ -12,7 +12,7 @@ import { CATALOG, serviceInfo } from './catalog';
 import { formatCost, type NumberOptions } from './estimate';
 import { resolveMessages, say, type MessagesInput } from './messages';
 import type { ByokSettings } from './store';
-import type { ModelCall, ModelCallErrorCode } from './types';
+import type { ModelCall, ModelCallErrorCode, TextModelCall } from './types';
 
 /**
  * What a run is counted in: dollars, credits, or `'none'` when this call is funded by something
@@ -68,7 +68,24 @@ export interface FuelSource {
   readonly id: string;
   /** Can it answer now? Cheap, bounded in time, never throws. */
   probe(options?: { signal?: AbortSignal; fresh?: boolean }): Promise<FuelStatus>;
-  /** Same contract as byok's call: the text, a `ModelCallError`, or an `AbortError`. */
+  /**
+   * Reads prompts with parts (pictures): its `modelCall` takes a `Prompt`. Without it, byok
+   * refuses a prompt with pictures for this source (`no_vision`) and hands it the text alone,
+   * so a source written for text prompts (`(prompt: string) => ...`) keeps working, types and all.
+   */
+  readonly parts?: boolean;
+  /**
+   * Same contract as byok's call: the text, a `ModelCallError`, or an `AbortError`. A
+   * `TextModelCall` unless `parts` is true.
+   */
+  modelCall(options?: SourceCallOptions): ModelCall | TextModelCall;
+}
+
+/**
+ * A source whose call accepts a whole `Prompt`, as `endpointSource` returns, for callers that use
+ * it directly. Through `makeModelCall` it still gets the text alone unless it also sets `parts: true`.
+ */
+export interface PromptFuelSource extends FuelSource {
   modelCall(options?: SourceCallOptions): ModelCall;
 }
 

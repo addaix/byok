@@ -8,7 +8,7 @@
  * to two significant figures): they are estimates, not quotes.
  */
 import { resolveMessages, say, type MessagesInput } from './messages';
-import type { ModelChoice } from './types';
+import type { ModelChoice, ServiceId } from './types';
 
 /** A rough rule for English text: a token is about three quarters of a word. */
 export const TOKENS_PER_WORD = 1.3;
@@ -19,6 +19,53 @@ export interface Usage {
   inputTokens?: number;
   outputWords?: number;
   outputTokens?: number;
+  /** Input tokens the pictures sent cost, on top of the words (see `imageTokens`). */
+  imageTokens?: number;
+}
+
+/** A picture's size in pixels, as the app sends it. */
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
+/** How many input tokens one picture costs on a service, by that service's published rule. */
+export type ImageTokenRule = (size: ImageSize) => number;
+
+/** The scale that fits `size` inside a box (never above 1: a small picture is not enlarged). */
+const fit = ({ width, height }: ImageSize, maxW: number, maxH: number) => Math.min(1, maxW / width, maxH / height);
+
+/**
+ * Each service's rule for the tokens of one picture, approximately (a service may change it;
+ * figures are estimates, said with "about").
+ *
+ * - Anthropic: the picture is shrunk to a long edge of at most 1568 px and
+ *   about 1.2 megapixels, then costs width × height / 750 tokens (Anthropic's vision guide).
+ * - OpenAI, high detail: fitted in 2048 × 2048, then shrunk so its short side is at most 768 px;
+ *   85 tokens plus 170 per 512 px tile (OpenAI's vision guide).
+ * - Google: 258 tokens when both sides are at most 384 px, else 258 per 768 × 768 tile (the
+ *   Gemini API's token guide).
+ */
+export const IMAGE_TOKEN_RULES: Readonly<Record<ServiceId, ImageTokenRule>> = {
+  anthropic: (size) => {
+    const scale = Math.min(fit(size, 1568, 1568), Math.sqrt(1_230_000 / (size.width * size.height)), 1);
+    return Math.ceil((size.width * scale * (size.height * scale)) / 750);
+  },
+  openai: (size) => {
+    const a = fit(size, 2048, 2048);
+    const w = size.width * a;
+    const h = size.height * a;
+    const b = Math.min(1, 768 / Math.min(w, h));
+    return 85 + 170 * Math.ceil((w * b) / 512) * Math.ceil((h * b) / 512);
+  },
+  google: ({ width, height }) =>
+    width <= 384 && height <= 384 ? 258 : 258 * Math.ceil(width / 768) * Math.ceil(height / 768),
+};
+
+/** Input tokens for pictures of these sizes on a service (0 for a size that is not a real picture). */
+export function imageTokens(service: ServiceId, sizes: readonly ImageSize[], rules: Readonly<Record<ServiceId, ImageTokenRule>> = IMAGE_TOKEN_RULES): number {
+  const rule = rules[service];
+  return sizes.reduce((sum, s) => (s.width > 0 && s.height > 0 ? sum + rule(s) : sum), 0);
 }
 
 export interface Figure {
@@ -34,7 +81,7 @@ const tokens = (t: number | undefined, w: number | undefined) => t ?? (w ?? 0) *
 export function costOf(usage: Usage, model: Pick<ModelChoice, 'price'>): number | null {
   const price = model.price;
   if (!price) return null;
-  const input = tokens(usage.inputTokens, usage.inputWords);
+  const input = tokens(usage.inputTokens, usage.inputWords) + (usage.imageTokens ?? 0);
   const output = tokens(usage.outputTokens, usage.outputWords);
   return (input * price.input_per_mtok + output * price.output_per_mtok) / 1_000_000;
 }
