@@ -225,7 +225,7 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
       // A source that does not say it reads parts keeps the text-only contract it was written
       // for: a prompt with pictures is refused at once, never sent without them.
       const call: ModelCall = pick.source.parts
-        ? sourceCall
+        ? (sourceCall as ModelCall)
         : (prompt, callOptions) => {
             if (promptNonText(prompt).length) return Promise.reject(plainError('no_vision', { name }, { model: model ?? '', messages }));
             return sourceCall(promptText(prompt), callOptions);

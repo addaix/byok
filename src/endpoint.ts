@@ -16,7 +16,7 @@
  * displays it as text, never as HTML. Plain `fetch`, no AI SDK: entry `@addaix/byok`.
  */
 import { codeFor, plainError } from './errors';
-import type { FuelAllowance, FuelSource, FuelStatus, FuelUnit, FuelWindow, SourceCallOptions } from './fuel';
+import type { FuelAllowance, FuelSource, FuelStatus, PromptFuelSource, FuelUnit, FuelWindow, SourceCallOptions } from './fuel';
 import { resolveMessages, type MessagesInput } from './messages';
 import { isAbort, ModelCallError, promptNonText, promptText, type ModelCall, type ModelCallErrorCode } from './types';
 
@@ -156,7 +156,7 @@ function cleanAllowance(value: unknown, now: number): FuelAllowance | undefined 
 }
 
 /** AI fuel from an endpoint speaking `fuel/1`. */
-export function endpointSource(options: EndpointSourceOptions): FuelSource {
+export function endpointSource(options: EndpointSourceOptions): PromptFuelSource {
   const { url, id = 'endpoint', probeTimeoutMs = 1500, probeTtlMs = 30_000 } = options;
   const base = url.replace(/\/+$/, '');
   const fetcher = options.fetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));

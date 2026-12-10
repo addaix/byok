@@ -89,6 +89,9 @@ export type Prompt = string | readonly PromptPart[];
  */
 export type ModelCall = (prompt: Prompt, options?: { signal?: AbortSignal }) => Promise<string>;
 
+/** A call that reads text only: what a `FuelSource` without `parts` returns (the contract before parts). */
+export type TextModelCall = (prompt: string, options?: { signal?: AbortSignal }) => Promise<string>;
+
 /** The text of a prompt: itself, or its text parts joined by blank lines. */
 export function promptText(prompt: Prompt): string {
   return typeof prompt === 'string' ? prompt : prompt.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n\n');

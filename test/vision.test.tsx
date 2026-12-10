@@ -175,10 +175,16 @@ describe('the panel', () => {
   it('a fuel source that does not say it reads parts gets the text alone, and pictures are refused', async () => {
     const { makeModelCall } = await import('../src/call');
     const seen: unknown[] = [];
+    const signals: (AbortSignal | undefined)[] = [];
     const textOnly: FuelSource = {
       id: 'old',
       probe: async () => ({ ready: true, label: 'The old helper', unit: 'none' }),
-      modelCall: () => async (prompt) => { seen.push(prompt); return 'ok'; },
+      // typed for text, as sources were before parts: must still compile under strict
+      modelCall: () => async (prompt: string, options?: { signal?: AbortSignal }) => {
+        seen.push(prompt);
+        signals.push(options?.signal);
+        return 'ok';
+      },
     };
     const store = createByokStore({
       config: createInMemoryProvider<ValuesRecord>([]),
@@ -188,10 +194,13 @@ describe('the panel', () => {
     const call = await makeModelCall(store);
     expect(await call([{ type: 'text', text: 'hello' }])).toBe('ok');
     expect(seen).toEqual(['hello']); // a string, as before parts existed
+    const controller = new AbortController();
+    await call('again', { signal: controller.signal });
+    expect(signals[1]).toBe(controller.signal); // the call's options reach the source
     const error = await call(withPicture).catch((e: unknown) => e as ModelCallError);
     expect(error).toMatchObject({ code: 'no_vision' });
     expect(String((error as Error).message)).toContain('The old helper');
-    expect(seen).toHaveLength(1); // nothing was sent
+    expect(seen).toHaveLength(2); // nothing was sent for the picture
 
     const reader: FuelSource = { ...textOnly, id: 'new', parts: true };
     const both = createByokStore({
@@ -200,7 +209,7 @@ describe('the panel', () => {
       fuel: [reader],
     });
     await (await makeModelCall(both))(withPicture);
-    expect(seen[1]).toBe(withPicture); // a source that reads parts gets them unchanged
+    expect(seen[2]).toBe(withPicture); // a source that reads parts gets them unchanged
   });
 
   it('a custom model id is not known to read images, so it is neither refused nor claimed', () => {
