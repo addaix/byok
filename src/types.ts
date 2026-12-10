@@ -94,6 +94,11 @@ export function promptText(prompt: Prompt): string {
   return typeof prompt === 'string' ? prompt : prompt.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n\n');
 }
 
+/** The parts of a prompt that are not text (none for plain text): what a text-only reader cannot take. */
+export function promptNonText(prompt: Prompt): PromptPart[] {
+  return typeof prompt === 'string' ? [] : prompt.filter((p) => p.type !== 'text');
+}
+
 /** The pictures in a prompt (none for plain text). */
 export function promptImages(prompt: Prompt): ImagePart[] {
   return typeof prompt === 'string' ? [] : prompt.filter((p): p is ImagePart => p.type === 'file' && /^image(\/|$)/.test(p.mediaType));

@@ -68,6 +68,12 @@ export interface FuelSource {
   readonly id: string;
   /** Can it answer now? Cheap, bounded in time, never throws. */
   probe(options?: { signal?: AbortSignal; fresh?: boolean }): Promise<FuelStatus>;
+  /**
+   * Reads prompts with parts (pictures). Without it, byok refuses a prompt with pictures for this
+   * source (`no_vision`) and hands it the text alone, so a source written for text prompts
+   * keeps working unchanged.
+   */
+  readonly parts?: boolean;
   /** Same contract as byok's call: the text, a `ModelCallError`, or an `AbortError`. */
   modelCall(options?: SourceCallOptions): ModelCall;
 }

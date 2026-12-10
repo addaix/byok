@@ -68,7 +68,7 @@ const ENGLISH = {
   'error.failed': 'The call to {name} failed.',
   'error.answered': '{sentence} It answered {status}.',
   'error.no_source': '{name} is not answering. Start it, or pick another AI fuel in Settings.',
-  'error.no_vision': '{name} cannot look at pictures with this choice. Pick a model that reads images in Settings.',
+  'error.no_vision': '{name} cannot look at pictures with this choice. Pick a model or AI fuel that reads images in Settings.',
   // AI fuel: what pays for a call (shown only when the app offers more than the key)
   'fuel.title': 'AI fuel',
   'fuel.help': 'What pays for the AI. Automatic uses the first one that answers, then your own key.',

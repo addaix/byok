@@ -107,7 +107,7 @@ const answer = await ask([
 ]);
 ```
 
-A catalog model says whether it reads images (`vision: true`; every model in the default catalog does, and `visionModels(service)` lists them). When the chosen model cannot, the call fails at once, before any request, with `no_vision`; a custom model id is not known either way, so its call is sent and left to the service. An AI fuel endpoint (the `fuel/1` wire carries text only) refuses pictures the same way. `<ByokPanel needsVision />` marks the models that cannot read images in the model list.
+A catalog model says whether it reads images (`vision: true`; every model in the default catalog does, and `visionModels(service)` lists them). When the chosen model cannot, the call fails at once, before any request, with `no_vision`; a custom model id is not known either way, so its call is sent and left to the service. An AI fuel endpoint (the `fuel/1` wire carries text only) refuses pictures the same way, and so does any `FuelSource` that does not set `parts: true`: such a source is handed the text alone, as before 0.4, so a source written for text prompts keeps working. **For `FuelSource` authors:** `ModelCall` now takes a `Prompt` (text or parts); set `parts: true` only when your call reads parts. `<ByokPanel needsVision />` marks the models that cannot read images in the model list.
 
 What pictures cost: `imageTokens(service, sizes)` applies each service's published rule (`IMAGE_TOKEN_RULES`, approximate), and `imageTokens` in a usage adds them to the estimate.
 

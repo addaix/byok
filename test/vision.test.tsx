@@ -17,10 +17,12 @@ import {
   IMAGE_TOKEN_RULES,
   imageTokens,
   ModelCallError,
+  modelChoice,
   promptImages,
   promptText,
   visionModels,
   type Catalog,
+  type FuelSource,
   type Prompt,
 } from '../src';
 import { ByokPanel } from '../src/react';
@@ -93,7 +95,7 @@ describe('a call with pictures', () => {
     const error = await call(withPicture).catch((e: unknown) => e as ModelCallError);
     expect(error).toBeInstanceOf(ModelCallError);
     expect((error as ModelCallError).code).toBe('no_vision');
-    expect((error as ModelCallError).message).toBe('Anthropic cannot look at pictures with this choice. Pick a model that reads images in Settings.');
+    expect((error as ModelCallError).message).toBe('Anthropic cannot look at pictures with this choice. Pick a model or AI fuel that reads images in Settings.');
     expect(sent).toHaveLength(0);
     expect(FATAL_CODES.has('no_vision')).toBe(true);
     expect(await call('text only')).toBe('ok');
@@ -169,4 +171,42 @@ describe('the panel', () => {
     expect(await modelOptions(true)).toContain('Text only (default) (cannot read images)');
     expect((await modelOptions(false)).some((o) => o.includes('cannot read images'))).toBe(false);
   });
+
+  it('a fuel source that does not say it reads parts gets the text alone, and pictures are refused', async () => {
+    const { makeModelCall } = await import('../src/call');
+    const seen: unknown[] = [];
+    const textOnly: FuelSource = {
+      id: 'old',
+      probe: async () => ({ ready: true, label: 'The old helper', unit: 'none' }),
+      modelCall: () => async (prompt) => { seen.push(prompt); return 'ok'; },
+    };
+    const store = createByokStore({
+      config: createInMemoryProvider<ValuesRecord>([]),
+      secrets: dataProviderSecretBackend(createInMemoryProvider<SecretRecord>([])),
+      fuel: [textOnly],
+    });
+    const call = await makeModelCall(store);
+    expect(await call([{ type: 'text', text: 'hello' }])).toBe('ok');
+    expect(seen).toEqual(['hello']); // a string, as before parts existed
+    const error = await call(withPicture).catch((e: unknown) => e as ModelCallError);
+    expect(error).toMatchObject({ code: 'no_vision' });
+    expect(String((error as Error).message)).toContain('The old helper');
+    expect(seen).toHaveLength(1); // nothing was sent
+
+    const reader: FuelSource = { ...textOnly, id: 'new', parts: true };
+    const both = createByokStore({
+      config: createInMemoryProvider<ValuesRecord>([]),
+      secrets: dataProviderSecretBackend(createInMemoryProvider<SecretRecord>([])),
+      fuel: [reader],
+    });
+    await (await makeModelCall(both))(withPicture);
+    expect(seen[1]).toBe(withPicture); // a source that reads parts gets them unchanged
+  });
+
+  it('a custom model id is not known to read images, so it is neither refused nor claimed', () => {
+    const custom = modelChoice('openai', 'my-own-model', { openai: { ...CATALOG.openai!, customModels: true } });
+    expect(custom.id).toBe('my-own-model');
+    expect(custom.vision).toBeUndefined();
+  });
 });
+

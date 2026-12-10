@@ -21,7 +21,7 @@ import { anthropic } from './services/anthropic';
 import { google } from './services/google';
 import { openai } from './services/openai';
 import type { CallOptions, Driver } from './services/driver';
-import { isAbort, ModelCallError, promptImages, promptText, type Catalog, type ModelCall, type ModelChoice, type ServiceId, type ServiceInfo } from './types';
+import { isAbort, ModelCallError, promptNonText, promptText, type Catalog, type ModelCall, type ModelChoice, type ServiceId, type ServiceInfo } from './types';
 
 export type { CallOptions, Driver } from './services/driver';
 
@@ -158,7 +158,7 @@ export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): 
   return async (prompt, { signal } = {}) => {
     // Pictures need a model that reads them: said at once, before any request, when the
     // catalog knows the model cannot (an unknown model is left to the service).
-    if (model.vision === false && promptImages(prompt).length) throw plainError('no_vision', info, { model: model.id, messages });
+    if (model.vision === false && promptNonText(prompt).length) throw plainError('no_vision', info, { model: model.id, messages });
     try {
       const { text, finishReason, usage } = await generateText({
         model: await load(),
@@ -220,7 +220,17 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
       const catalog = options.catalog ?? settings.catalog;
       const model = values['text.model'] ? modelChoice(values['text.service'], values['text.model'], catalog).id : undefined;
       const { maxOutputTokens, onUsage, messages, system } = options;
-      return Object.assign(pick.source.modelCall({ model, system, maxOutputTokens, onUsage, messages }), { fuel: pick });
+      const sourceCall = pick.source.modelCall({ model, system, maxOutputTokens, onUsage, messages });
+      const name = pick.status.label;
+      // A source that does not say it reads parts keeps the text-only contract it was written
+      // for: a prompt with pictures is refused at once, never sent without them.
+      const call: ModelCall = pick.source.parts
+        ? sourceCall
+        : (prompt, callOptions) => {
+            if (promptNonText(prompt).length) return Promise.reject(plainError('no_vision', { name }, { model: model ?? '', messages }));
+            return sourceCall(promptText(prompt), callOptions);
+          };
+      return Object.assign(call, { fuel: pick });
     }
     // the key, picked here or by the caller: today's call, with its id on onUsage
     const onUsage = options.onUsage;
