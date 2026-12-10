@@ -23,6 +23,7 @@ export const SENTENCES: Readonly<Record<ModelCallErrorCode, string>> = {
   declined: DEFAULT_MESSAGES['error.declined'],
   failed: DEFAULT_MESSAGES['error.failed'],
   no_source: DEFAULT_MESSAGES['error.no_source'],
+  no_vision: DEFAULT_MESSAGES['error.no_vision'],
 };
 
 interface SentenceOptions {

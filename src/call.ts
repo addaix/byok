@@ -21,7 +21,7 @@ import { anthropic } from './services/anthropic';
 import { google } from './services/google';
 import { openai } from './services/openai';
 import type { CallOptions, Driver } from './services/driver';
-import { isAbort, ModelCallError, type Catalog, type ModelCall, type ModelChoice, type ServiceId, type ServiceInfo } from './types';
+import { isAbort, ModelCallError, promptImages, promptText, type Catalog, type ModelCall, type ModelChoice, type ServiceId, type ServiceInfo } from './types';
 
 export type { CallOptions, Driver } from './services/driver';
 
@@ -110,7 +110,7 @@ export async function resolveModel(settings: ByokSettings, options: CallOptionsI
 export interface ModelCallOptions extends CallOptionsIn {
   /** How often the AI SDK retries a rate limit or a server error before giving up (its default is 2). */
   maxRetries?: number;
-  /** The cap on one reply, fixed or by prompt (default: the model's own limit). */
+  /** The cap on one reply, fixed or by prompt (its text, see `promptText`; default: the model's own limit). */
   maxOutputTokens?: number | ((prompt: string) => number);
   /** Provider options merged over the driver's (`{ anthropic: { effort: 'low' } }`). */
   providerOptions?: CallOptions;
@@ -156,14 +156,18 @@ export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): 
   };
   const fail = (code: 'cut_off' | 'declined' | 'failed') => plainError(code, info, { model: model.id, messages });
   return async (prompt, { signal } = {}) => {
+    // Pictures need a model that reads them: said at once, before any request, when the
+    // catalog knows the model cannot (an unknown model is left to the service).
+    if (model.vision === false && promptImages(prompt).length) throw plainError('no_vision', info, { model: model.id, messages });
     try {
       const { text, finishReason, usage } = await generateText({
         model: await load(),
         ...(system ? { system } : {}),
-        prompt,
+        // Parts go in one user message, unchanged: the AI SDK takes text and image parts as they are.
+        ...(typeof prompt === 'string' ? { prompt } : { messages: [{ role: 'user' as const, content: [...prompt] }] }),
         abortSignal: signal,
         maxRetries,
-        maxOutputTokens: typeof maxOutputTokens === 'function' ? maxOutputTokens(prompt) : maxOutputTokens,
+        maxOutputTokens: typeof maxOutputTokens === 'function' ? maxOutputTokens(promptText(prompt)) : maxOutputTokens,
         providerOptions: mergeOptions(driver.callOptions, providerOptions),
       });
       // The service answered, so it billed the call, whatever the answer is worth: its usage is

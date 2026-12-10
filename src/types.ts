@@ -26,6 +26,11 @@ export interface ModelChoice {
   note: string;
   /** null when no stated source gives it: a page then says "cost not estimated", never $0. */
   price: Price | null;
+  /**
+   * Whether the model reads images (pictures sent with the prompt). Left out: not known (a custom
+   * id), and a call with pictures is sent and left to the service to refuse.
+   */
+  vision?: boolean;
 }
 
 export interface ServiceInfo {
@@ -54,11 +59,45 @@ export interface ServiceInfo {
 /** The services an app offers, in the order a page lists them. */
 export type Catalog = Readonly<Partial<Record<ServiceId, ServiceInfo>>>;
 
+/** Words in a prompt made of parts. */
+export interface TextPart {
+  type: 'text';
+  text: string;
+}
+
+/**
+ * A picture in a prompt (a frame of a video, a screenshot): the AI SDK's own file part with an
+ * image media type, passed to the service unchanged. `data` is base64 text, bytes, or a URL.
+ */
+export interface ImagePart {
+  type: 'file';
+  data: string | Uint8Array | ArrayBuffer | URL;
+  /** "image/png", "image/jpeg", ... (or "image" alone, to let the service tell which). */
+  mediaType: 'image' | `image/${string}`;
+}
+
+/** One piece of a prompt: words or a picture, in the order the model should read them. */
+export type PromptPart = TextPart | ImagePart;
+
+/** What a call sends: plain text, or parts (words and pictures) in one user message. */
+export type Prompt = string | readonly PromptPart[];
+
 /**
  * The model as an app calls it: a prompt in, the reply's text out. `signal` cancels a call in
- * flight (the request is aborted).
+ * flight (the request is aborted). A prompt with pictures needs a model that reads them
+ * (`ModelChoice.vision`); otherwise the call fails at once with a `no_vision` error.
  */
-export type ModelCall = (prompt: string, options?: { signal?: AbortSignal }) => Promise<string>;
+export type ModelCall = (prompt: Prompt, options?: { signal?: AbortSignal }) => Promise<string>;
+
+/** The text of a prompt: itself, or its text parts joined by blank lines. */
+export function promptText(prompt: Prompt): string {
+  return typeof prompt === 'string' ? prompt : prompt.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n\n');
+}
+
+/** The pictures in a prompt (none for plain text). */
+export function promptImages(prompt: Prompt): ImagePart[] {
+  return typeof prompt === 'string' ? [] : prompt.filter((p): p is ImagePart => p.type === 'file' && /^image(\/|$)/.test(p.mediaType));
+}
 
 /** The plain (non-secret) settings of the `text` capability. */
 export interface TextChoice {
@@ -83,7 +122,9 @@ export type ModelCallErrorCode =
   | 'declined'
   | 'failed'
   /** The AI fuel the person chose (an endpoint holding the credential) is not answering, or refuses this page. */
-  | 'no_source';
+  | 'no_source'
+  /** The prompt holds pictures and the chosen model (or AI fuel) cannot read them. */
+  | 'no_vision';
 
 export class ModelCallError extends Error {
   // `override`: Error already has a `name`; this one lets a page tell it apart.
@@ -107,7 +148,7 @@ export function isModelCallError(error: unknown): error is ModelCallError {
 }
 
 /** The codes after which no later call with the same settings can succeed: a run stops at the first. */
-export const FATAL_CODES: ReadonlySet<ModelCallErrorCode> = new Set(['no_key', 'bad_key', 'no_credit', 'model', 'no_source']);
+export const FATAL_CODES: ReadonlySet<ModelCallErrorCode> = new Set(['no_key', 'bad_key', 'no_credit', 'model', 'no_source', 'no_vision']);
 
 /** True for the error a cancelled call ends in (passed through, never turned into a message). */
 export function isAbort(error: unknown): boolean {

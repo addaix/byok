@@ -367,12 +367,17 @@ export interface ByokPanelProps {
   undoMs?: number;
   /** The host's words, over the English (`DEFAULT_MESSAGES`): every label, button and sentence of the panel. */
   messages?: MessagesInput;
+  /**
+   * The host sends pictures to the model: each model the catalog says cannot read them is marked
+   * so in the model list ("cannot read images"), so the person picks one that can.
+   */
+  needsVision?: boolean;
 }
 
 type Loaded = { status: 'loading' } | { status: 'error' } | { status: 'ready'; view: ByokView };
 
 /** byok's own settings panel: what pays (when the store offers AI fuel), which service, which model, and the keys. */
-export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UNDO_MS, messages }: ByokPanelProps) {
+export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UNDO_MS, messages, needsVision = false }: ByokPanelProps) {
   const words = resolveMessages(messages);
   // Keyed on the catalog's contents, so an inline catalog literal does not make a new store (and a
   // reload) on every render, while a changed catalog does. A passed `store` must stay the same object.
@@ -499,6 +504,7 @@ export function ByokPanel({ store, catalog, Button = DefaultButton, undoMs = UND
             <option key={m.id} value={i === 0 ? '' : m.id}>
               {m.label}
               {i === 0 ? words['panel.default_suffix'] : ''}
+              {needsVision && m.vision === false ? words['panel.no_vision_suffix'] : ''}
             </option>
           ))}
         </select>
