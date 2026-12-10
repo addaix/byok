@@ -81,7 +81,10 @@ export interface FuelSource {
   modelCall(options?: SourceCallOptions): ModelCall | TextModelCall;
 }
 
-/** A source whose call takes a whole `Prompt` (it refuses or reads parts itself), as `endpointSource` returns. */
+/**
+ * A source whose call accepts a whole `Prompt`, as `endpointSource` returns, for callers that use
+ * it directly. Through `makeModelCall` it still gets the text alone unless it also sets `parts: true`.
+ */
 export interface PromptFuelSource extends FuelSource {
   modelCall(options?: SourceCallOptions): ModelCall;
 }
