@@ -92,8 +92,14 @@ describe('ByokPanel and its key field', () => {
     });
     await settle();
     expect(await store.values()).toEqual({ 'text.service': 'openai', 'text.model': '' });
-    expect(container.textContent).toContain('cost not estimated');
+    expect(container.textContent).toContain('$5 per million tokens sent, $30 per million in replies');
     expect(container.textContent).toContain('Get an OpenAI key');
+    await act(async () => {
+      select.value = 'google';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(container.textContent).toContain('No price is known'); // Google has no sourced price: null, never $0
   });
 
   it('never saves a key typed for one service as another service\'s key', async () => {

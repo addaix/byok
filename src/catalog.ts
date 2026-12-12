@@ -3,9 +3,11 @@
  * a settings page and an estimate load without it.
  *
  * Sources. Anthropic ids and prices: Anthropic's published API model list and prices, as read on
- * 2026-11-03. OpenAI and Google ids: the model lists the
- * installed `@ai-sdk/openai` and `@ai-sdk/google` declare. No stated source gives OpenAI's or
- * Google's prices, so those carry none and a page says "cost not estimated".
+ * 2026-11-03. OpenAI prices: the Standard tier of OpenAI's published API prices
+ * (https://developers.openai.com/api/docs/pricing), as read on 2026-12-12. OpenAI and Google ids: the model lists the
+ * installed `@ai-sdk/openai` and `@ai-sdk/google` declare. No stated source gives Google's prices,
+ * so those carry none and a page says "cost not estimated". A price that cannot be sourced stays
+ * null, never 0.
  *
  * Every listed model reads images (`vision: true`): each service's model documentation says so for
  * these families.
@@ -17,6 +19,7 @@
 import type { Catalog, ModelChoice, ServiceId, ServiceInfo } from './types';
 
 const ANTHROPIC_PRICE_SOURCE = "Anthropic's published API prices, read 2026-11-03";
+const OPENAI_PRICE_SOURCE = "OpenAI's published API prices (Standard tier), read 2026-12-12";
 
 export const ANTHROPIC: ServiceInfo = {
   id: 'anthropic',
@@ -54,8 +57,21 @@ export const OPENAI: ServiceInfo = {
   keyUrl: 'https://platform.openai.com/api-keys',
   keyPlaceholder: 'sk-...',
   models: [
-    { id: 'gpt-5.5', label: 'GPT-5.5', note: 'Most capable of these', price: null, vision: true },
-    { id: 'gpt-5.4-mini', label: 'GPT-5.4 mini', note: 'Cheaper and faster', price: null, vision: true },
+    {
+      id: 'gpt-5.5',
+      label: 'GPT-5.5',
+      note: 'Most capable of these',
+      // above 272K input tokens OpenAI charges $10 in and $45 out: past that this undercounts
+      price: { input_per_mtok: 5, output_per_mtok: 30, source: `${OPENAI_PRICE_SOURCE} (prompts up to 272K tokens)` },
+      vision: true,
+    },
+    {
+      id: 'gpt-5.4-mini',
+      label: 'GPT-5.4 mini',
+      note: 'Cheaper and faster',
+      price: { input_per_mtok: 0.75, output_per_mtok: 4.5, source: OPENAI_PRICE_SOURCE },
+      vision: true,
+    },
   ],
 };
 
