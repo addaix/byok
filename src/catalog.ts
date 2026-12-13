@@ -19,7 +19,8 @@
 import type { Catalog, ModelChoice, ServiceId, ServiceInfo } from './types';
 
 const ANTHROPIC_PRICE_SOURCE = "Anthropic's published API prices, read 2026-11-03";
-const OPENAI_PRICE_SOURCE = "OpenAI's published API prices (Standard tier), read 2026-12-12";
+const OPENAI_PRICE_SOURCE =
+  "OpenAI's published API prices (Standard tier, https://developers.openai.com/api/docs/pricing), read 2026-12-12";
 
 export const ANTHROPIC: ServiceInfo = {
   id: 'anthropic',
@@ -61,7 +62,9 @@ export const OPENAI: ServiceInfo = {
       id: 'gpt-5.5',
       label: 'GPT-5.5',
       note: 'Most capable of these',
-      // above 272K input tokens OpenAI charges $10 in and $45 out: past that this undercounts
+      // a request of more than 272K input tokens is billed $10 in and $45 out: past that, in one
+      // request, this undercounts (up to about 2x); the threshold is per request, never applied
+      // to a run's total
       price: { input_per_mtok: 5, output_per_mtok: 30, source: `${OPENAI_PRICE_SOURCE} (prompts up to 272K tokens)` },
       vision: true,
     },

@@ -12,6 +12,9 @@ describe('the catalog prices', () => {
     expect(big!.price).toMatchObject({ input_per_mtok: 5, output_per_mtok: 30 });
     expect(mini!.price).toMatchObject({ input_per_mtok: 0.75, output_per_mtok: 4.5 });
     for (const m of OPENAI.models) expect(m.price!.source).toMatch(/OpenAI.*read \d{4}-\d{2}-\d{2}/);
+    for (const m of OPENAI.models) expect(m.price!.source).toContain('https://developers.openai.com/api/docs/pricing');
+    // the long-prompt price step must stay visible next to the figure it limits
+    expect(OPENAI.models.find((m) => m.id === 'gpt-5.5')!.price!.source).toContain('272K');
     expect(costOf({ inputTokens: 1_000_000, outputTokens: 1_000_000 }, big!)).toBe(35);
     expect(priceLine(mini!)).toBe('$0.75 per million tokens sent, $4.5 per million in replies.');
   });
