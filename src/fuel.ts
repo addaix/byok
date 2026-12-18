@@ -20,7 +20,10 @@ import type { ModelCall, ModelCallErrorCode, TextModelCall } from './types';
  */
 export type FuelUnit = 'usd' | 'credits' | 'none';
 
-/** One usage window of a plan: its name (`seven_day`, `five_hour`…), the share used (0 to 1), when it resets (Unix seconds). */
+/**
+ * One usage window: its name (a plan's `seven_day`, `five_hour`…; a wallet cap's calendar `hour`, `day`, `week`,
+ * `month`), the share used (0 to 1), when it resets (Unix seconds).
+ */
 export interface FuelWindow {
   window: string;
   used: number;
@@ -187,16 +190,25 @@ export function mostUsedWindow(allowance?: FuelAllowance): FuelWindow | undefine
   return allowance?.windows.reduce<FuelWindow | undefined>((top, w) => (!top || w.used > top.used ? w : top), undefined);
 }
 
+/**
+ * The words for the windows byok knows by name: a plan's rolling windows (`seven_day`,
+ * `five_hour`) and the calendar periods a wallet's caps use (`hour`, `day`, `week`, `month`).
+ */
+const WINDOW_WORDS: Record<string, 'fuel.window.week' | 'fuel.window.five_hours' | 'fuel.window.hour' | 'fuel.window.day' | 'fuel.window.month'> = {
+  seven_day: 'fuel.window.week',
+  five_hour: 'fuel.window.five_hours',
+  hour: 'fuel.window.hour',
+  day: 'fuel.window.day',
+  week: 'fuel.window.week',
+  month: 'fuel.window.month',
+};
+
 /** " · 42% of this week's allowance used", or '' when the status says nothing about it. */
 function allowanceText(status: FuelStatus, words: ReturnType<typeof resolveMessages>): string {
   const top = status.ready ? mostUsedWindow(status.allowance) : undefined;
   if (!top) return '';
-  const window =
-    top.window === 'seven_day'
-      ? words['fuel.window.week']
-      : top.window === 'five_hour'
-        ? words['fuel.window.five_hours']
-        : say(words, 'fuel.window.other', { name: top.window.replace(/_/g, ' ') });
+  const named = WINDOW_WORDS[top.window];
+  const window = named ? words[named] : say(words, 'fuel.window.other', { name: top.window.replace(/_/g, ' ') });
   return say(words, 'fuel.allowance', { percent: Math.round(top.used * 100), window });
 }
 

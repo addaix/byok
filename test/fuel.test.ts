@@ -348,6 +348,23 @@ describe('allowance', () => {
     );
     expect(mostUsedWindow(undefined)).toBeUndefined();
   });
+
+  it("names a wallet's calendar caps (hour, day, week, month) as allowances", () => {
+    const line = (window: string) =>
+      fuelLine({ status: { ready: true, label: 'Wallet', unit: 'none', allowance: { windows: [{ window, used: 0.12 }] } } });
+    expect(line('day')).toBe("Wallet: included, no extra spend · 12% of today's allowance used");
+    expect(line('month')).toBe("Wallet: included, no extra spend · 12% of this month's allowance used");
+    expect(line('hour')).toBe("Wallet: included, no extra spend · 12% of this hour's allowance used");
+    expect(line('week')).toBe("Wallet: included, no extra spend · 12% of this week's allowance used");
+  });
+
+  it('reads the hello a wallet on this machine sends (tokwallet, a calls cap per day)', async () => {
+    const ep = fakeEndpoint({
+      hello: { fuel: { wire: FUEL_WIRE, label: 'Claude plan, this Mac', unit: 'none', allowance: { asOf: 5, windows: [{ window: 'day', used: 0.25, resetsAt: 4102444800 }] } } },
+    });
+    const status = await endpointSource({ id: 'wallet', url: 'http://127.0.0.1:8791/fuel', fetch: ep.fetch }).probe();
+    expect(fuelLine({ status })).toBe("Claude plan, this Mac: included, no extra spend · 25% of today's allowance used");
+  });
 });
 
 describe('fuelLine', () => {
