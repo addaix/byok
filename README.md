@@ -65,8 +65,11 @@ Without `pick`, `makeModelCall` picks once itself; either way the returned funct
 - `ByokPanel` shows an **AI fuel** section (Automatic, each endpoint with whether it answers now, your own key) only when the store offers fuel. A host mounting byok's schema passes `byokSchema({ fuel })` to get the `fuel.source` field in its own form, and `fromSection({ ..., fuel })`.
 - The endpoint speaks a small public wire, `fuel/1`: `GET hello` (a label, the unit a run is counted in, a balance) and `POST complete` (an AI SDK UI message stream). Its errors arrive as byok's codes; its own words are never shown. Spec and a minimal server: [docs/endpoint.md](docs/endpoint.md).
 - A source is any object with `id`, `probe()` and `modelCall()` (`FuelSource`), so an app can bring its own.
+- **A wallet on the person's machine**: [tokwallet](https://github.com/addaix/tokwallet) (Python) serves `fuel/1` on `127.0.0.1` for the owner's own pages, with caps per page and a record of every call; its caps show as "12% of today's allowance used".
 - Limits that must bind (a spend cap per page, which pages may use it, revoking one) live in the endpoint, which sees the request's `Origin`; a limit in page code is one the page can remove.
 - The prompt goes to the endpoint, so a host's privacy notice covers that flow as it covers the call to a service.
+
+**Upgrading to 0.5:** `Messages` gains `fuel.window.hour`, `fuel.window.day` and `fuel.window.month` (a wallet's caps), so a full translation typed `Messages` needs them.
 
 **Upgrading from 0.1:** behaviour is unchanged without `fuel`. Types widen: `ModelCallErrorCode` gains `no_source`, and `Messages` gains the `fuel.*` and `error.no_source` keys, so a full translation typed `Messages`, or an exhaustive `switch` or `Record` over the codes, needs the new entries.
 

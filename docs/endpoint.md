@@ -19,7 +19,7 @@ An endpoint that holds the credential itself (a relay the app's operator runs, a
 - `label`: how the page names this fuel ("Team relay", "Credits"). It is the endpoint's own text: byok drops control characters and keeps at most 40 characters, and a host that knows the name better passes `label` to `endpointSource`.
 - `unit`: what a run is counted in. `"usd"` (dollars charged to the person), `"credits"`, or `"none"`: this call is funded by something other than a per-call charge to the person such as an operator's relay or a flat allowance. It is a claim the endpoint makes about its own users; say `"none"` only when that is true; when you cannot tell, say `"usd"`.
 - `balance` (optional): what is left, in the unit. A credits endpoint with a balance of 0 or less counts as `no_credit`.
-- `allowance` (optional): how much of a plan's usage windows is used, as the endpoint last heard it: `{ "asOf": 1796846078, "windows": [{ "window": "seven_day", "used": 0.42, "resetsAt": 1797292800 }] }`. `window` is a lowercase name (`seven_day`, `five_hour`…), `used` a share from 0 to 1, `resetsAt` and `asOf` Unix seconds. byok drops a window that has reset since, and shows the one closest to its limit beside the fuel ("included, no extra spend · 42% of this week's allowance used"), so a person choosing between several plans can see which has room. It is information, never a gate: an endpoint refuses with `rate_limit` when a window is full.
+- `allowance` (optional): how much of a plan's usage windows is used, as the endpoint last heard it: `{ "asOf": 1796846078, "windows": [{ "window": "seven_day", "used": 0.42, "resetsAt": 1797292800 }] }`. `window` is a lowercase name (a plan's `seven_day`, `five_hour`…; a cap's calendar `hour`, `day`, `week`, `month`, which byok names "today's allowance" and so on), `used` a share from 0 to 1, `resetsAt` and `asOf` Unix seconds. byok drops a window that has reset since, and shows the one closest to its limit beside the fuel ("included, no extra spend · 42% of this week's allowance used"), so a person choosing between several plans can see which has room. It is information, never a gate: an endpoint refuses with `rate_limit` when a window is full.
 
 A hello that fails, times out (1.5 s by default), answers anything but 200, or has no `fuel` object counts as **not answering** (`no_source`); 402 counts as `no_credit`. byok keeps a ready hello for 30 s and never keeps a failed one.
 
@@ -57,6 +57,10 @@ data: [DONE]
 ## An endpoint on the person's own machine
 
 A helper listening on `localhost` is another origin than the page, so it answers CORS itself: on the hello, `Access-Control-Allow-Origin` with the page's origin (from its list); on the `complete` preflight, the same plus `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type`, and `Access-Control-Allow-Private-Network: true` (Chrome asks before a public page reaches a local address, and may also ask the person). An `https` page reaching `http://localhost` works in Chrome and Firefox, which treat `localhost` as secure; Safari blocks it as mixed content, so there a helper needs `https` on `localhost` or the page falls back to another fuel.
+
+## A wallet on the person's own machine
+
+[tokwallet](https://github.com/addaix/tokwallet) (Python) is a ready endpoint of this kind for one person's own pages: `python -m tokwallet serve` answers on `http://127.0.0.1:8791/fuel` for the origins its owner's grants list, spends the source the grant names (a subscription through its official CLI, for instance), counts each call against the grant's caps before it runs, and reports each cap's use as an `allowance` window (`day`, `month`…). A page lists it like any endpoint: `endpointSource({ id: 'wallet', url: 'http://127.0.0.1:8791/fuel' })`.
 
 ## A minimal endpoint (Node, an API key held on the server)
 
