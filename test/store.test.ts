@@ -150,6 +150,16 @@ describe('a store kept elsewhere, when a read fails', () => {
     expect(await store.values()).toEqual({ 'text.service': 'openai', 'text.model': 'gpt-5.4-mini' });
   });
 
+  it('says a save failed in its own words, whichever write the storage refused', async () => {
+    for (const write of ['upsert', 'update', 'create'] as const) {
+      const { store, config } = memoryStore();
+      if (write !== 'create') await store.save({ 'text.service': 'openai' });
+      if (write !== 'upsert') config.upsert = undefined;
+      config[write] = offline;
+      await expect(store.save({ 'text.model': '' })).rejects.toThrow(/^byok: the settings could not be saved$/);
+    }
+  });
+
   it('says a read failed when the list cannot tell either', async () => {
     const { store, config } = memoryStore();
     config.getOne = offline;

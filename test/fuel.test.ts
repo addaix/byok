@@ -5,6 +5,7 @@
 import { createInMemoryProvider } from '@zodal/store';
 import { describe, expect, it } from 'vitest';
 import { makeModelCall, resolveModel } from '../src/call';
+import { ModelCallError } from '../src/types';
 import {
   byokSchema,
   createByokStore,
@@ -145,6 +146,29 @@ describe('endpointSource', () => {
     await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
     await call('two');
     expect(usage[0]!.unit).toBe('none');
+  });
+
+  it('takes the unit of a hello that a failed call overtook', async () => {
+    let answer!: () => void;
+    const hello = (unit: string) => new Response(JSON.stringify({ fuel: { wire: FUEL_WIRE, label: 'H', unit } }));
+    let hellos = 0;
+    let calls = 0;
+    const fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/hello')) {
+        return ++hellos === 1 ? hello('none') : new Promise<Response>((resolve) => (answer = () => resolve(hello('credits'))));
+      }
+      return ++calls === 1 ? new Response('{}', { status: 429 }) : new Response(textStream('the answer'));
+    }) as typeof globalThis.fetch;
+    const source = endpointSource({ url: '/fuel', fetch });
+    await source.probe();
+    const usage: FuelUsage[] = [];
+    const call = source.modelCall({ onUsage: (u) => usage.push(u) });
+    const asked = source.probe({ fresh: true });
+    await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
+    answer();
+    await asked;
+    await call('two');
+    expect(usage[0]!.unit).toBe('credits');
   });
 
   it('turns every failure into a plain sentence with byok codes, never the endpoint\'s own words', async () => {
@@ -327,6 +351,14 @@ describe('pickFuel and makeModelCall', () => {
         }
       }
     }
+  });
+
+  it("leaves a cancel a cancel, and a ModelCallError itself, when the host's read throws one", async () => {
+    const noKey = new ModelCallError('no_key', 'none here');
+    const reading = (error: unknown) =>
+      makeModelCall(fromSection({ effective: () => Promise.reject(error), secrets: { reveal: async () => KEY }, prefix: 'ai' }));
+    await expect(reading(new DOMException('stopped', 'AbortError'))).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
+    await expect(reading(noKey)).rejects.toBe(noKey);
   });
 
   it('says a key that cannot be read is not answering, not that none is set', async () => {

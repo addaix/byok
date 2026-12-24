@@ -76,7 +76,7 @@ Without `pick`, `makeModelCall` picks once itself; either way the returned funct
 
 ## Errors a person can act on
 
-Every failure is a `ModelCallError` with a `code` and one fixed sentence: `no_key`, `bad_key`, `no_credit`, `rate_limit`, `model`, `busy`, `network`, `cut_off`, `declined`, `failed`, `no_source` (a chosen AI fuel endpoint is not answering), and `no_vision` (the prompt holds pictures and the chosen model, or an AI fuel endpoint, cannot read them). The service's own error text is never passed on, because some services quote part of the key in it. A missing key fails at once, before any request. A cancelled call (`signal`) is an `AbortError`. `FATAL_CODES` are the ones after which retrying with the same settings cannot help. `isModelCallError(e)` checks by name and code, for code that may see two copies of byok.
+Every failure is a `ModelCallError` with a `code` and one fixed sentence: `no_key`, `bad_key`, `no_credit`, `rate_limit`, `model`, `busy`, `network`, `cut_off`, `declined`, `failed`, `no_source` (a chosen AI fuel endpoint is not answering, or the settings could not be read), and `no_vision` (the prompt holds pictures and the chosen model, or an AI fuel endpoint, cannot read them). The service's own error text is never passed on, because some services quote part of the key in it. A missing key fails at once, before any request. A cancelled call (`signal`) is an `AbortError`. `FATAL_CODES` are the ones after which retrying with the same settings cannot help. `isModelCallError(e)` checks by name and code, for code that may see two copies of byok.
 
 ```ts
 import { isModelCallError } from '@addaix/byok';

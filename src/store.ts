@@ -179,8 +179,8 @@ function plainValuesOf(raw: Record<string, unknown>, catalog: Catalog, fuel: rea
  * byok's own store. By default both parts are in this browser: plain values under
  * `<namespace>:settings`, keys under `<namespace>:secrets`. Pass `config` (a zodal `DataProvider`)
  * and `secrets` (a `SecretBackend`) to keep them elsewhere, a server vault for instance, and then
- * `where` to say so to the person. A `config` keeps its records by `id`, and its `getList` tells
- * a record that is missing from a read that failed.
+ * `where` to say so to the person. A `config` keeps its records by `id`, and its `getList` (with its
+ * `total`) tells a record that is missing from a read that failed.
  */
 export function createByokStore({
   catalog = CATALOG,
@@ -242,7 +242,12 @@ export function createByokStore({
         }
         schemaShape[name]!.parse(value); // refuse a value the schema refuses
       }
-      await put(plain, { id: VALUES_ID, values: { ...(await stored()), ...patch } });
+      const values = { ...(await stored()), ...patch };
+      try {
+        await put(plain, { id: VALUES_ID, values });
+      } catch {
+        throw new Error('byok: the settings could not be saved'); // nor here the storage's own words
+      }
     },
     async setKey(service, key) {
       const trimmed = key.trim();

@@ -164,7 +164,7 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
   let ready: { status: Extract<FuelStatus, { ready: true }>; at: number } | undefined;
   /** The label last heard, kept for error sentences after `ready` is cleared. */
   let heard: string | undefined;
-  /** The unit of the last `ready`, kept for the usage of calls made after `ready` is cleared. */
+  /** The unit last heard, kept for the usage of calls made after `ready` is cleared. */
   let heardUnit: FuelUnit | undefined;
   let inFlight: Promise<FuelStatus> | undefined;
   let generation = 0; // a hello started before a failed call must not bring `ready` back
@@ -206,10 +206,11 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       if (!signal && inFlight) return inFlight;
       const started = generation;
       const asked = hello(signal).then((status) => {
-        if (status.ready && !signal?.aborted && started === generation) {
-          ready = { status, at: Date.now() };
-          heardUnit = status.unit;
-        } else if (!status.ready) ready = undefined; // a failure is never reused
+        if (!status.ready) ready = undefined; // a failure is never reused
+        else if (!signal?.aborted) {
+          heardUnit = status.unit; // true also when a call failed meanwhile
+          if (started === generation) ready = { status, at: Date.now() };
+        }
         return status;
       });
       if (!signal) {

@@ -108,8 +108,11 @@ async function choiceFrom(settings: ByokSettings, messages?: MessagesInput): Pro
 async function readSettings<T>(messages: MessagesInput | undefined, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
-  } catch {
-    throw new ModelCallError('no_source', resolveMessages(messages)['panel.load_failed']);
+  } catch (error) {
+    if (error instanceof ModelCallError) throw error;
+    const words = resolveMessages(messages);
+    if (isAbort(error)) throw new DOMException(words['call.cancelled'], 'AbortError');
+    throw new ModelCallError('no_source', words['panel.load_failed']);
   }
 }
 
