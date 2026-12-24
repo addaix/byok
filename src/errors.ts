@@ -48,6 +48,26 @@ export function plainError(code: ModelCallErrorCode, info: Pick<ServiceInfo, 'na
   return new ModelCallError(code, sentenceFor(code, info, options), options.status);
 }
 
+/**
+ * What the services say when the account cannot pay, whatever the status: OpenAI, Google and Anthropic
+ * answer 429 for some of these too. A cap on spending counts, since no wait of minutes lifts it.
+ */
+const NO_CREDIT_WORDS = [
+  'credit balance', // Anthropic
+  'insufficient_quota', 'billing_not_active', 'credit_balance_exhausted', // OpenAI
+  'credits are depleted', 'spending cap', // Google
+  'spend_limit', // OpenAI's `…_spend_limit_exceeded`, Anthropic's `enforced_spend_limit_reached`
+];
+
+/**
+ * Whether a body (in lower case) says the account cannot pay. The bare word "billing" says so except in a
+ * 429: Google's per-minute limit asks the reader to check "your plan and billing details", and that one
+ * passes after a wait, while `no_credit` tells a host not to try again.
+ */
+function saysNoCredit(status: number, said: string): boolean {
+  return NO_CREDIT_WORDS.some((words) => said.includes(words)) || (status !== 429 && said.includes('billing'));
+}
+
 /** Which code an HTTP status and response body mean. The body is read for a few known words only. */
 export function codeFor(status: number | undefined, body: string): ModelCallErrorCode {
   const said = body.toLowerCase();
@@ -55,7 +75,7 @@ export function codeFor(status: number | undefined, body: string): ModelCallErro
   if (status === 401) return 'bad_key';
   // Google answers a bad key with 400 and API_KEY_INVALID.
   if (said.includes('api_key_invalid') || said.includes('api key not valid')) return 'bad_key';
-  if (status === 402 || said.includes('credit balance') || said.includes('insufficient_quota') || said.includes('billing')) return 'no_credit';
+  if (status === 402 || saysNoCredit(status, said)) return 'no_credit';
   if (status === 403) return 'bad_key'; // a key without permission for this use
   if (status === 404 || said.includes('model_not_found') || (status === 400 && said.includes('model:'))) return 'model';
   if (status === 429) return 'rate_limit';

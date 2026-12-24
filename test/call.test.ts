@@ -115,6 +115,24 @@ describe('modelCall', () => {
     expect(error.message).toBe('OpenAI says the account behind this key has no credit left. Add credit in your OpenAI account, then try again.');
   });
 
+  it.each([
+    ['a per-minute limit whose text mentions billing', 429, 'You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: generate_content_free_tier_requests, limit: 10. Please retry in 21s.', 'RESOURCE_EXHAUSTED', 'rate_limit'],
+    ['prepaid credit that ran out', 429, 'Your prepayment credits are depleted. Please manage your project and billing.', 'RESOURCE_EXHAUSTED', 'no_credit'],
+    ['a spending cap that was reached', 429, 'Your billing account has exceeded its monthly spending cap. Please go to AI Studio at https://ai.studio/billing to manage your billing.', 'RESOURCE_EXHAUSTED', 'no_credit'],
+    ['a project without billing', 403, 'This API method requires billing to be enabled.', 'PERMISSION_DENIED', 'no_credit'],
+  ])('reads Google: %s', async (_what, code, message, status, expected) => {
+    const error = await failure({ service: 'google', model: '', apiKey: 'AIzaSECRET' }, () => ({ status: code, body: { error: { code, message, status } } }));
+    expect(error.code).toBe(expected);
+    expect(FATAL_CODES.has(error.code)).toBe(expected === 'no_credit');
+  });
+
+  it.each(['billing_not_active', 'credit_balance_exhausted', 'project_spend_limit_exceeded'])('says "no credit" for OpenAI\'s %s', async (code) => {
+    const error = await failure({ service: 'openai', model: '', apiKey: OPENAI_KEY }, () => ({
+      status: 429, body: { error: { message: 'The request was refused.', type: 'some_type', code } },
+    }));
+    expect(error.code).toBe('no_credit');
+  });
+
   it('says "could not reach" when the network fails', async () => {
     const error = await failure(anthropicChoice, () => new TypeError('Failed to fetch'));
     expect(error.code).toBe('network');
