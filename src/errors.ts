@@ -48,8 +48,16 @@ export function plainError(code: ModelCallErrorCode, info: Pick<ServiceInfo, 'na
   return new ModelCallError(code, sentenceFor(code, info, options), options.status);
 }
 
-/** What the services say when the account cannot pay. OpenAI answers 429 for these too, with its own codes. */
-const NO_CREDIT_WORDS = ['credit balance', 'insufficient_quota', 'billing_not_active', 'credits are depleted'];
+/**
+ * What the services say when the account cannot pay, whatever the status: OpenAI, Google and Anthropic
+ * answer 429 for some of these too. A cap on spending counts, since no wait of minutes lifts it.
+ */
+const NO_CREDIT_WORDS = [
+  'credit balance', // Anthropic
+  'insufficient_quota', 'billing_not_active', 'credit_balance_exhausted', // OpenAI
+  'credits are depleted', 'spending cap', // Google
+  'spend_limit', // OpenAI's `…_spend_limit_exceeded`, Anthropic's `enforced_spend_limit_reached`
+];
 
 /**
  * Whether a body (in lower case) says the account cannot pay. The bare word "billing" says so except in a
