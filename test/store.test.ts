@@ -142,9 +142,10 @@ describe('a store kept elsewhere, when a read fails', () => {
     await store.save({ 'text.service': 'openai', 'text.model': 'gpt-5.4-mini' });
     const getOne = config.getOne;
     config.getOne = offline;
-    await expect(store.save({ 'text.model': '' })).rejects.toThrow('offline');
-    await expect(store.values()).rejects.toThrow('offline'); // not the defaults: another service would be called
-    await expect(store.hasSavedChoice()).rejects.toThrow('offline');
+    // values: not the defaults, another service would be called; and never the storage's own words
+    for (const read of [() => store.save({ 'text.model': '' }), () => store.values(), () => store.hasSavedChoice()]) {
+      await expect(read()).rejects.toThrow(/^byok: the settings could not be read$/);
+    }
     config.getOne = getOne;
     expect(await store.values()).toEqual({ 'text.service': 'openai', 'text.model': 'gpt-5.4-mini' });
   });
@@ -154,10 +155,16 @@ describe('a store kept elsewhere, when a read fails', () => {
     config.getOne = offline;
     expect(await store.values()).toEqual({ 'text.service': 'anthropic', 'text.model': '' }); // the list says: none
     const getList = config.getList;
-    config.getList = async () => ({ data: [], total: 1 }); // a page that does not hold the record
-    await expect(store.values()).rejects.toThrow('offline');
-    config.getList = offline;
-    await expect(store.values()).rejects.toThrow('offline');
+    const unsure = [
+      async () => ({ data: [], total: 1 }), // a page that does not hold the record
+      offline,
+      () => { throw new Error('not supported'); },
+      async () => [] as never, // not the shape of a list
+    ];
+    for (const list of unsure) {
+      config.getList = list;
+      await expect(store.values()).rejects.toThrow('could not be read');
+    }
     config.getList = getList;
   });
 

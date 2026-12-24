@@ -96,15 +96,26 @@ export async function resolveChoice(choice: KeyedChoice, { catalog = CATALOG, fe
 }
 
 /** Reads the chosen service, model and key from the settings. */
-async function choiceFrom(settings: ByokSettings): Promise<KeyedChoice> {
-  const values = await settings.values();
-  const service = values['text.service'];
-  return { service, model: values['text.model'], apiKey: await settings.revealKey(service) };
+async function choiceFrom(settings: ByokSettings, messages?: MessagesInput): Promise<KeyedChoice> {
+  return readSettings(messages, async () => {
+    const values = await settings.values();
+    const service = values['text.service'];
+    return { service, model: values['text.model'], apiKey: await settings.revealKey(service) };
+  });
+}
+
+/** A read of the settings, its failure in byok's words: a host's storage may quote what it holds. */
+async function readSettings<T>(messages: MessagesInput | undefined, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    throw new ModelCallError('no_source', resolveMessages(messages)['panel.load_failed']);
+  }
 }
 
 /** `resolveChoice` for what the settings say (their catalog unless `options.catalog` is given). */
 export async function resolveModel(settings: ByokSettings, options: CallOptionsIn = {}): Promise<ResolvedModel> {
-  return resolveChoice(await choiceFrom(settings), { catalog: settings.catalog, ...options });
+  return resolveChoice(await choiceFrom(settings, options.messages), { catalog: settings.catalog, ...options });
 }
 
 export interface ModelCallOptions extends CallOptionsIn {
@@ -213,10 +224,10 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
   const { pick: given, signal, ...callOptions } = options;
   options = callOptions;
   if (settings.fuel?.length) {
-    const pick = given ?? (await pickFuel(settings, { messages: options.messages, signal }));
+    const pick = given ?? (await readSettings(options.messages, () => pickFuel(settings, { messages: options.messages, signal })));
     if (pick.source) {
       if (!pick.status.ready) throw plainError(pick.status.code, { name: pick.status.label }, { messages: options.messages });
-      const values = await settings.values();
+      const values = await readSettings(options.messages, () => settings.values());
       const catalog = options.catalog ?? settings.catalog;
       const model = values['text.model'] ? modelChoice(values['text.service'], values['text.model'], catalog).id : undefined;
       const { maxOutputTokens, onUsage, messages, system } = options;
@@ -234,12 +245,12 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
     }
     // the key, picked here or by the caller: today's call, with its id on onUsage
     const onUsage = options.onUsage;
-    const keyed = modelCall(await choiceFrom(settings), {
+    const keyed = modelCall(await choiceFrom(settings, options.messages), {
       catalog: settings.catalog,
       ...options,
       ...(onUsage ? { onUsage: (u: FuelUsage) => onUsage({ ...u, fuel: pick.id, unit: 'usd' }) } : {}),
     });
     return Object.assign(keyed, { fuel: pick });
   }
-  return modelCall(await choiceFrom(settings), { catalog: settings.catalog, ...options });
+  return modelCall(await choiceFrom(settings, options.messages), { catalog: settings.catalog, ...options });
 }
