@@ -129,7 +129,7 @@ export type ModelCallErrorCode =
   | 'cut_off'
   | 'declined'
   | 'failed'
-  /** The AI fuel the person chose (an endpoint holding the credential) is not answering, or refuses this page. */
+  /** The AI fuel the person chose (an endpoint holding the credential) is not answering, or refuses this page; or the settings could not be read. */
   | 'no_source'
   /** The prompt holds pictures and the chosen model (or AI fuel) cannot read them. */
   | 'no_vision';

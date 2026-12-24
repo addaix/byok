@@ -109,13 +109,17 @@ export interface FuelPick {
   source?: FuelSource;
 }
 
-/** The person's own key as a status: ready when one is set for the chosen service. */
+/** The person's own key as a status: ready when one is set for the chosen service, not answering when it cannot be read. */
 async function keyStatus(settings: ByokSettings, messages?: MessagesInput): Promise<FuelStatus> {
   const values = await settings.values();
   const service = values['text.service'];
   const name = serviceInfo(service, settings.catalog ?? CATALOG).name;
   const label = say(resolveMessages(messages), 'fuel.key_label', { name });
-  return (await settings.revealKey(service)) ? { ready: true, label, unit: 'usd' } : { ready: false, label, code: 'no_key' };
+  try {
+    return (await settings.revealKey(service)) ? { ready: true, label, unit: 'usd' } : { ready: false, label, code: 'no_key' };
+  } catch {
+    return { ready: false, label, code: 'no_source' };
+  }
 }
 
 /** How long `pickFuel` waits for one source's probe before counting it as not answering. */
@@ -136,8 +140,9 @@ export function checkFuelIds(fuel: readonly { id: string }[]): void {
 export const fuelChoices = (fuel: readonly { id: string }[]): string[] => [AUTO_FUEL, ...fuel.map((f) => f.id), KEY_FUEL];
 
 /**
- * Which fuel a call made now would use. Never throws, and never waits longer than `timeoutMs` for
- * a source (a probe that throws, or does not answer in time, counts as not answering).
+ * Which fuel a call made now would use. Never throws for a fuel, and never waits longer than
+ * `timeoutMs` for a source (a probe that throws, or does not answer in time, counts as not
+ * answering). It rejects only when the settings cannot be read: the person's choice is then unknown.
  *
  * - The setting `fuel.source` names a source: that one only. Not ready is not ready; it never
  *   falls back to something that costs money.
@@ -213,9 +218,9 @@ function allowanceText(status: FuelStatus, words: ReturnType<typeof resolveMessa
 }
 
 /**
- * What a fuel's status means for the next call, without its label: "included, no extra spend"
- * (with " · 42% of this week's allowance used" when the endpoint says how much of a plan is used),
- * "about $0.03", "about 3 credits (212 left)", "not answering". `cost` is the estimate in the
+ * What a fuel's status means for the next call, without its label: "included, no extra spend",
+ * "about $0.03", "about 3 credits (212 left)", "not answering"; with " · 42% of this week's
+ * allowance used" when the endpoint says how much of a plan or a cap is used. `cost` is the estimate in the
  * fuel's unit (dollars for a key: `estimate(...).cost`), or null when unknown.
  */
 export function fuelState(
@@ -228,13 +233,14 @@ export function fuelState(
     if (status.code === 'no_credit') return words['fuel.no_credit'];
     return words['fuel.not_ready'];
   }
-  if (status.unit === 'none') return `${words['fuel.included']}${allowanceText(status, words)}`;
+  const allowance = allowanceText(status, words);
+  if (status.unit === 'none') return `${words['fuel.included']}${allowance}`;
   if (status.unit === 'credits') {
     const amount = cost == null ? words['cost.not_estimated'] : say(words, 'fuel.credits', { credits: Math.ceil(cost) });
     const left = status.balance == null ? '' : say(words, 'fuel.balance', { balance: Math.floor(status.balance) });
-    return `${amount}${left}`;
+    return `${amount}${left}${allowance}`;
   }
-  return formatCost(cost ?? null, messages, numbers);
+  return `${formatCost(cost ?? null, messages, numbers)}${allowance}`;
 }
 
 /**

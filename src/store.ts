@@ -34,8 +34,9 @@ export interface ByokSettings {
    * Absent or empty: the key only, byok as it always was.
    */
   readonly fuel?: readonly FuelSource[];
+  /** Rejects when they cannot be read: the defaults would name another service than the person chose. */
   values(): Promise<ByokPlainValues>;
-  /** The key itself, for building a call only; '' when none is set. */
+  /** The key itself, for building a call only; '' when none is set. Rejects when it cannot be read. */
   revealKey(service: ServiceId): Promise<string>;
 }
 
@@ -90,11 +91,24 @@ const VALUES_ID = 'byok';
 /** What the own store says about where keys are kept, when it keeps them in this browser. */
 export const IN_THIS_BROWSER = DEFAULT_MESSAGES['store.in_this_browser'];
 
-async function getOrUndefined<T>(provider: DataProvider<T>, id: string): Promise<T | undefined> {
+/**
+ * One record, or undefined when none is stored; a failed read rejects. `getOne` rejects for both,
+ * so after a rejection the list is asked whether the record is there.
+ */
+async function getOrUndefined<T extends { id: string }>(provider: DataProvider<T>, id: string): Promise<T | undefined> {
   try {
     return await provider.getOne(id);
-  } catch {
-    return undefined; // none stored
+  } catch (failure) {
+    let missing = false;
+    try {
+      const { data, total } = await provider.getList({ filter: { field: 'id', operator: 'eq', value: id } });
+      // For sure only when the whole list came back without it (a provider may ignore the filter).
+      missing = !data.some((record) => record.id === id) && total <= data.length;
+    } catch {
+      // the list cannot tell: the first failure stands
+    }
+    if (missing) return undefined;
+    throw failure;
   }
 }
 
@@ -120,7 +134,8 @@ export function dataProviderSecretBackend(provider: DataProvider<SecretRecord>, 
       throw new Error(`byok secret backend: ${what}${key === undefined ? '' : ` \`${key}\``} failed`);
     }
   };
-  const read = async (key: string) => (await getOrUndefined(provider, idOf(key)))?.value || undefined;
+  const record = (key: string) => guarded('read', key, () => getOrUndefined(provider, idOf(key)));
+  const read = async (key: string) => (await record(key))?.value || undefined;
   return {
     has: async (key) => (await read(key)) !== undefined,
     get: async (key) => makeSecretRef(key, (await read(key)) !== undefined),
@@ -131,7 +146,7 @@ export function dataProviderSecretBackend(provider: DataProvider<SecretRecord>, 
       return makeSecretRef(key, value !== '');
     },
     async delete(key) {
-      if (await getOrUndefined(provider, idOf(key))) await guarded('delete', key, () => provider.delete(idOf(key)));
+      if (await record(key)) await guarded('delete', key, () => provider.delete(idOf(key)));
     },
     list: () =>
       guarded('list', undefined, async () =>
@@ -164,7 +179,8 @@ function plainValuesOf(raw: Record<string, unknown>, catalog: Catalog, fuel: rea
  * byok's own store. By default both parts are in this browser: plain values under
  * `<namespace>:settings`, keys under `<namespace>:secrets`. Pass `config` (a zodal `DataProvider`)
  * and `secrets` (a `SecretBackend`) to keep them elsewhere, a server vault for instance, and then
- * `where` to say so to the person.
+ * `where` to say so to the person. A `config` keeps its records by `id`, and its `getList` (with its
+ * `total`) tells a record that is missing from a read that failed.
  */
 export function createByokStore({
   catalog = CATALOG,
@@ -186,7 +202,15 @@ export function createByokStore({
   const plain = config ?? createLocalStorageProvider<ValuesRecord>({ storageKey: `${namespace}:settings` });
   const keys = secrets ?? deviceSecretBackend({ namespace });
   const schemaShape = byokSchema({ catalog }).shape as Record<string, { parse(v: unknown): unknown }>;
-  const stored = async () => (await getOrUndefined(plain, VALUES_ID))?.values ?? {};
+  const record = async () => {
+    try {
+      return await getOrUndefined(plain, VALUES_ID);
+    } catch {
+      // Not the storage's own words: they may quote what it holds.
+      throw new Error('byok: the settings could not be read');
+    }
+  };
+  const stored = async () => (await record())?.values ?? {};
   const values = async () => plainValuesOf(await stored(), catalog, fuel);
   return {
     catalog,
@@ -203,7 +227,7 @@ export function createByokStore({
       return { values: await values(), keys: refs };
     },
     async hasSavedChoice() {
-      return (await getOrUndefined(plain, VALUES_ID)) !== undefined;
+      return (await record()) !== undefined;
     },
     async save(patch) {
       for (const [name, value] of Object.entries(patch)) {
@@ -218,7 +242,12 @@ export function createByokStore({
         }
         schemaShape[name]!.parse(value); // refuse a value the schema refuses
       }
-      await put(plain, { id: VALUES_ID, values: { ...(await stored()), ...patch } });
+      const values = { ...(await stored()), ...patch };
+      try {
+        await put(plain, { id: VALUES_ID, values });
+      } catch {
+        throw new Error('byok: the settings could not be saved'); // nor here the storage's own words
+      }
     },
     async setKey(service, key) {
       const trimmed = key.trim();

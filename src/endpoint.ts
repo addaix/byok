@@ -164,6 +164,8 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
   let ready: { status: Extract<FuelStatus, { ready: true }>; at: number } | undefined;
   /** The label last heard, kept for error sentences after `ready` is cleared. */
   let heard: string | undefined;
+  /** The unit last heard, kept for the usage of calls made after `ready` is cleared. */
+  let heardUnit: FuelUnit | undefined;
   let inFlight: Promise<FuelStatus> | undefined;
   let generation = 0; // a hello started before a failed call must not bring `ready` back
   const nameOf = () => options.label ?? heard ?? id;
@@ -204,8 +206,11 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       if (!signal && inFlight) return inFlight;
       const started = generation;
       const asked = hello(signal).then((status) => {
-        if (status.ready && !signal?.aborted && started === generation) ready = { status, at: Date.now() };
-        else if (!status.ready) ready = undefined; // a failure is never reused
+        if (!status.ready) ready = undefined; // a failure is never reused
+        else if (!signal?.aborted) {
+          heardUnit = status.unit; // true also when a call failed meanwhile
+          if (started === generation) ready = { status, at: Date.now() };
+        }
         return status;
       });
       if (!signal) {
@@ -219,7 +224,7 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
 
     modelCall({ model, system, maxOutputTokens, onUsage, messages }: SourceCallOptions = {}): ModelCall {
       return async (prompt, { signal } = {}) => {
-        const unit = ready?.status.unit; // what the person was told, when the call started
+        const unit = ready?.status.unit ?? heardUnit; // what the person was told, when the call started
         const fail = (code: ModelCallErrorCode, status?: number) => {
           const name = nameOf();
           ready = undefined; // ask again next time

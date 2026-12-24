@@ -4,7 +4,8 @@
  */
 import { createInMemoryProvider } from '@zodal/store';
 import { describe, expect, it } from 'vitest';
-import { makeModelCall } from '../src/call';
+import { makeModelCall, resolveModel } from '../src/call';
+import { ModelCallError } from '../src/types';
 import {
   byokSchema,
   createByokStore,
@@ -105,6 +106,69 @@ describe('endpointSource', () => {
     expect(post).toMatchObject({ url: '/api/app/fuel/complete', method: 'POST', credentials: 'same-origin' });
     expect(post.body).toEqual({ wire: FUEL_WIRE, prompt: 'What is on the table?', system: 'Be brief.', model: 'claude-sonnet-5-5', maxOutputTokens: 99 });
     expect(usage).toEqual([{ inputTokens: 40, outputTokens: 5, cost: 0.002, unit: 'none', fuel: 'helper', model: 'm1' }]);
+  });
+
+  it('reports the unit of the last hello on every call, also after one that failed', async () => {
+    let calls = 0;
+    const ep = fakeEndpoint({
+      complete: () => (++calls === 1 ? { status: 429, json: {} } : { status: 200, stream: textStream('the answer', { cost: 0.002 }) }),
+    });
+    const source = endpointSource({ url: '/fuel', fetch: ep.fetch });
+    await source.probe();
+    const usage: FuelUsage[] = [];
+    const call = source.modelCall({ onUsage: (u) => usage.push(u) });
+    await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
+    await call('two');
+    await call('three');
+    expect(usage.map((u) => u.unit)).toEqual(['none', 'none']);
+  });
+
+  it('keeps the unit of the newest hello, whatever a cancelled older one says later', async () => {
+    let answerOld!: () => void;
+    const hello = (unit: string) => new Response(JSON.stringify({ fuel: { wire: FUEL_WIRE, label: 'H', unit } }));
+    let hellos = 0;
+    let calls = 0;
+    const fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/hello')) {
+        return ++hellos === 1 ? new Promise<Response>((resolve) => (answerOld = () => resolve(hello('credits')))) : hello('none');
+      }
+      return ++calls === 1 ? new Response('{}', { status: 429 }) : new Response(textStream('the answer'));
+    }) as typeof globalThis.fetch;
+    const source = endpointSource({ url: '/fuel', fetch });
+    const controller = new AbortController();
+    const old = source.probe({ signal: controller.signal });
+    controller.abort();
+    await source.probe();
+    answerOld();
+    await old;
+    const usage: FuelUsage[] = [];
+    const call = source.modelCall({ onUsage: (u) => usage.push(u) });
+    await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
+    await call('two');
+    expect(usage[0]!.unit).toBe('none');
+  });
+
+  it('takes the unit of a hello that a failed call overtook', async () => {
+    let answer!: () => void;
+    const hello = (unit: string) => new Response(JSON.stringify({ fuel: { wire: FUEL_WIRE, label: 'H', unit } }));
+    let hellos = 0;
+    let calls = 0;
+    const fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/hello')) {
+        return ++hellos === 1 ? hello('none') : new Promise<Response>((resolve) => (answer = () => resolve(hello('credits'))));
+      }
+      return ++calls === 1 ? new Response('{}', { status: 429 }) : new Response(textStream('the answer'));
+    }) as typeof globalThis.fetch;
+    const source = endpointSource({ url: '/fuel', fetch });
+    await source.probe();
+    const usage: FuelUsage[] = [];
+    const call = source.modelCall({ onUsage: (u) => usage.push(u) });
+    const asked = source.probe({ fresh: true });
+    await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
+    answer();
+    await asked;
+    await call('two');
+    expect(usage[0]!.unit).toBe('credits');
   });
 
   it('turns every failure into a plain sentence with byok codes, never the endpoint\'s own words', async () => {
@@ -272,6 +336,38 @@ describe('pickFuel and makeModelCall', () => {
     expect((await pickFuel(storeWith([throws]))).tried[0]!.status).toMatchObject({ ready: false });
   });
 
+  it('fails a call it cannot read the settings for with a ModelCallError, in its own words', async () => {
+    const offline = () => Promise.reject(new Error(`offline, last reply: ${KEY}`));
+    const unreadable = [
+      { effective: () => ({}), secrets: { reveal: offline } },
+      { effective: offline, secrets: { reveal: async () => KEY } },
+    ];
+    for (const settings of unreadable) {
+      for (const fuel of [[], [endpointSource({ url: '/x', fetch: fakeEndpoint({ helloStatus: 503 }).fetch })]]) {
+        for (const start of [makeModelCall, resolveModel]) {
+          const error = await start(fromSection({ ...settings, prefix: 'ai', fuel })).then(() => undefined, (e: Error) => e);
+          expect(error).toMatchObject({ name: 'ModelCallError', code: 'no_source', message: 'Could not read the AI settings.' });
+          expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain('SECRET');
+        }
+      }
+    }
+  });
+
+  it("leaves a cancel a cancel, and a ModelCallError itself, when the host's read throws one", async () => {
+    const noKey = new ModelCallError('no_key', 'none here');
+    const reading = (error: unknown) =>
+      makeModelCall(fromSection({ effective: () => Promise.reject(error), secrets: { reveal: async () => KEY }, prefix: 'ai' }));
+    await expect(reading(new DOMException('stopped', 'AbortError'))).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
+    await expect(reading(noKey)).rejects.toBe(noKey);
+  });
+
+  it('says a key that cannot be read is not answering, not that none is set', async () => {
+    const settings = fromSection({ effective: () => ({}), secrets: { reveal: () => Promise.reject(new Error('offline')) }, prefix: 'ai' });
+    const pick = await pickFuel(settings);
+    expect(pick).toMatchObject({ id: 'key', status: { ready: false, code: 'no_source' } });
+    expect(fuelLine(pick)).toBe('Your Anthropic key: not answering');
+  });
+
   it('calls with the pick the page showed, and says which on the call', async () => {
     const ep = fakeEndpoint();
     const store = storeWith([endpointSource({ url: '/fuel', id: 'helper', fetch: ep.fetch })]);
@@ -347,6 +443,15 @@ describe('allowance', () => {
       'Srv: included, no extra spend · 50% of the seven day opus allowance used',
     );
     expect(mostUsedWindow(undefined)).toBeUndefined();
+  });
+
+  it('is shown beside the cost for a fuel that charges per call', () => {
+    const allowance = { windows: [{ window: 'day', used: 0.12 }] };
+    expect(fuelLine({ status: { ready: true, label: 'Wallet', unit: 'usd', allowance } })).toBe("Wallet: cost not estimated · 12% of today's allowance used");
+    expect(fuelLine({ status: { ready: true, label: 'Wallet', unit: 'usd', allowance } }, { cost: 0.48 })).toBe("Wallet: about $0.48 · 12% of today's allowance used");
+    expect(fuelLine({ status: { ready: true, label: 'Proxy', unit: 'credits', balance: 212, allowance } }, { cost: 3 })).toBe(
+      "Proxy: about 3 credits (212 left) · 12% of today's allowance used",
+    );
   });
 
   it("names a wallet's calendar caps (hour, day, week, month) as allowances", () => {
