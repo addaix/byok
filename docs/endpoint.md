@@ -58,6 +58,8 @@ data: [DONE]
 
 A helper listening on `localhost` is another origin than the page, so it answers CORS itself: on the hello, `Access-Control-Allow-Origin` with the page's origin (from its list); on the `complete` preflight, the same plus `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type`, and `Access-Control-Allow-Private-Network: true` (Chrome asks before a public page reaches a local address, and may also ask the person). An `https` page reaching `http://localhost` works in Chrome and Firefox, which treat `localhost` as secure; Safari blocks it as mixed content, so there a helper needs `https` on `localhost` or the page falls back to another fuel.
 
+What such a helper may spend depends on the provider's terms, not only on whose computer it runs on: local models and the person's own API key are the simplest cases (two providers limit their API to professional use), while several providers restrict which software may spend a subscription, even its owner's. [What each provider's terms allow](research/provider-terms.md) lists them, with quotes and dates.
+
 ## A wallet on the person's own machine
 
 [tokwallet](https://github.com/addaix/tokwallet) (Python) is a ready endpoint of this kind for one person's own pages: `python -m tokwallet serve` answers on `http://127.0.0.1:8791/fuel` for the origins its owner's grants list, spends the source the grant names (a subscription through its official CLI, for instance), counts each call against the grant's caps before it runs, and reports each cap's use as an `allowance` window (`day`, `month`…). A page lists it like any endpoint: `endpointSource({ id: 'wallet', url: 'http://127.0.0.1:8791/fuel' })`.

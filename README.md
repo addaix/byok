@@ -67,6 +67,7 @@ Without `pick`, `makeModelCall` picks once itself; either way the returned funct
 - A source is any object with `id`, `probe()` and `modelCall()` (`FuelSource`), so an app can bring its own.
 - **A wallet on the person's machine**: [tokwallet](https://github.com/addaix/tokwallet) (Python) serves `fuel/1` on `127.0.0.1` for the owner's own pages, with caps per page and a record of every call; its caps show as "12% of today's allowance used".
 - Limits that must bind (a spend cap per page, which pages may use it, revoking one) live in the endpoint, which sees the request's `Origin`; a limit in page code is one the page can remove.
+- **Terms**: whether an endpoint may spend a subscription, an API key or a local model, for its owner or in software for other people, provider by provider: [docs/research/provider-terms.md](docs/research/provider-terms.md).
 - The prompt goes to the endpoint, so a host's privacy notice covers that flow as it covers the call to a service.
 
 **Upgrading to 0.5:** `Messages` gains `fuel.window.hour`, `fuel.window.day` and `fuel.window.month` (a wallet's caps), so a full translation typed `Messages` needs them.
