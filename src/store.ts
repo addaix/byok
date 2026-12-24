@@ -90,11 +90,18 @@ const VALUES_ID = 'byok';
 /** What the own store says about where keys are kept, when it keeps them in this browser. */
 export const IN_THIS_BROWSER = DEFAULT_MESSAGES['store.in_this_browser'];
 
-async function getOrUndefined<T>(provider: DataProvider<T>, id: string): Promise<T | undefined> {
+/**
+ * One record, or undefined when none is stored; a failed read rejects. `getOne` rejects for both,
+ * so after a rejection the list is asked whether the record is there.
+ */
+async function getOrUndefined<T extends { id: string }>(provider: DataProvider<T>, id: string): Promise<T | undefined> {
   try {
     return await provider.getOne(id);
-  } catch {
-    return undefined; // none stored
+  } catch (failure) {
+    const listed = await provider.getList({ filter: { field: 'id', operator: 'eq', value: id } }).catch(() => undefined);
+    // Missing for sure only when the whole list came back without it (a provider may ignore the filter).
+    if (!listed || listed.data.some((record) => record.id === id) || listed.total > listed.data.length) throw failure;
+    return undefined;
   }
 }
 
@@ -120,7 +127,8 @@ export function dataProviderSecretBackend(provider: DataProvider<SecretRecord>, 
       throw new Error(`byok secret backend: ${what}${key === undefined ? '' : ` \`${key}\``} failed`);
     }
   };
-  const read = async (key: string) => (await getOrUndefined(provider, idOf(key)))?.value || undefined;
+  const record = (key: string) => guarded('read', key, () => getOrUndefined(provider, idOf(key)));
+  const read = async (key: string) => (await record(key))?.value || undefined;
   return {
     has: async (key) => (await read(key)) !== undefined,
     get: async (key) => makeSecretRef(key, (await read(key)) !== undefined),
@@ -131,7 +139,7 @@ export function dataProviderSecretBackend(provider: DataProvider<SecretRecord>, 
       return makeSecretRef(key, value !== '');
     },
     async delete(key) {
-      if (await getOrUndefined(provider, idOf(key))) await guarded('delete', key, () => provider.delete(idOf(key)));
+      if (await record(key)) await guarded('delete', key, () => provider.delete(idOf(key)));
     },
     list: () =>
       guarded('list', undefined, async () =>

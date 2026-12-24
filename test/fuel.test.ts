@@ -107,6 +107,21 @@ describe('endpointSource', () => {
     expect(usage).toEqual([{ inputTokens: 40, outputTokens: 5, cost: 0.002, unit: 'none', fuel: 'helper', model: 'm1' }]);
   });
 
+  it('reports the unit of the last hello on every call, also after one that failed', async () => {
+    let calls = 0;
+    const ep = fakeEndpoint({
+      complete: () => (++calls === 1 ? { status: 429, json: {} } : { status: 200, stream: textStream('the answer', { cost: 0.002 }) }),
+    });
+    const source = endpointSource({ url: '/fuel', fetch: ep.fetch });
+    await source.probe();
+    const usage: FuelUsage[] = [];
+    const call = source.modelCall({ onUsage: (u) => usage.push(u) });
+    await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
+    await call('two');
+    await call('three');
+    expect(usage.map((u) => u.unit)).toEqual(['none', 'none']);
+  });
+
   it('turns every failure into a plain sentence with byok codes, never the endpoint\'s own words', async () => {
     const cases: Array<[NonNullable<NonNullable<Parameters<typeof fakeEndpoint>[0]>['complete']>, string]> = [
       [() => ({ status: 200, stream: sse({ type: 'start' }, { type: 'error', errorText: 'secret internals sk-123', code: 'rate_limit' }) }), 'rate_limit'],
@@ -272,6 +287,13 @@ describe('pickFuel and makeModelCall', () => {
     expect((await pickFuel(storeWith([throws]))).tried[0]!.status).toMatchObject({ ready: false });
   });
 
+  it('says a key that cannot be read is not answering, not that none is set', async () => {
+    const settings = fromSection({ effective: () => ({}), secrets: { reveal: () => Promise.reject(new Error('offline')) }, prefix: 'ai' });
+    const pick = await pickFuel(settings);
+    expect(pick).toMatchObject({ id: 'key', status: { ready: false, code: 'no_source' } });
+    expect(fuelLine(pick)).toBe('Your Anthropic key: not answering');
+  });
+
   it('calls with the pick the page showed, and says which on the call', async () => {
     const ep = fakeEndpoint();
     const store = storeWith([endpointSource({ url: '/fuel', id: 'helper', fetch: ep.fetch })]);
@@ -347,6 +369,15 @@ describe('allowance', () => {
       'Srv: included, no extra spend · 50% of the seven day opus allowance used',
     );
     expect(mostUsedWindow(undefined)).toBeUndefined();
+  });
+
+  it('is shown beside the cost for a fuel that charges per call', () => {
+    const allowance = { windows: [{ window: 'day', used: 0.12 }] };
+    expect(fuelLine({ status: { ready: true, label: 'Wallet', unit: 'usd', allowance } })).toBe("Wallet: cost not estimated · 12% of today's allowance used");
+    expect(fuelLine({ status: { ready: true, label: 'Wallet', unit: 'usd', allowance } }, { cost: 0.48 })).toBe("Wallet: about $0.48 · 12% of today's allowance used");
+    expect(fuelLine({ status: { ready: true, label: 'Proxy', unit: 'credits', balance: 212, allowance } }, { cost: 3 })).toBe(
+      "Proxy: about 3 credits (212 left) · 12% of today's allowance used",
+    );
   });
 
   it("names a wallet's calendar caps (hour, day, week, month) as allowances", () => {

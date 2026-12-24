@@ -132,6 +132,66 @@ describe('createByokStore', () => {
   });
 });
 
+describe('a store kept elsewhere, when a read fails', () => {
+  const offline = async () => {
+    throw new Error(`offline, last reply: ${KEY}`);
+  };
+
+  it('saves nothing over settings it could not read', async () => {
+    const { store, config } = memoryStore();
+    await store.save({ 'text.service': 'openai', 'text.model': 'gpt-5.4-mini' });
+    const getOne = config.getOne;
+    config.getOne = offline;
+    await expect(store.save({ 'text.model': '' })).rejects.toThrow('offline');
+    await expect(store.values()).rejects.toThrow('offline'); // not the defaults: another service would be called
+    await expect(store.hasSavedChoice()).rejects.toThrow('offline');
+    config.getOne = getOne;
+    expect(await store.values()).toEqual({ 'text.service': 'openai', 'text.model': 'gpt-5.4-mini' });
+  });
+
+  it('says a read failed when the list cannot tell either', async () => {
+    const { store, config } = memoryStore();
+    config.getOne = offline;
+    expect(await store.values()).toEqual({ 'text.service': 'anthropic', 'text.model': '' }); // the list says: none
+    const getList = config.getList;
+    config.getList = async () => ({ data: [], total: 1 }); // a page that does not hold the record
+    await expect(store.values()).rejects.toThrow('offline');
+    config.getList = offline;
+    await expect(store.values()).rejects.toThrow('offline');
+    config.getList = getList;
+  });
+
+  it('takes a list that ignores the filter for what it holds', async () => {
+    const { store, secrets, secretsProvider } = memoryStore();
+    await store.setKey('openai', KEY);
+    const all = secretsProvider.getList;
+    secretsProvider.getList = () => all({});
+    expect(await store.revealKey('anthropic')).toBe('');
+    expect(await secrets.has('keys.openai')).toBe(true);
+  });
+
+  it('never takes an unreadable key for no key, nor says what the storage answered', async () => {
+    const { store, secretsProvider } = memoryStore();
+    await store.setKey('anthropic', KEY);
+    const getOne = secretsProvider.getOne;
+    secretsProvider.getOne = offline;
+    const reads = [() => store.revealKey('anthropic'), () => store.load(), () => store.forgetKey('anthropic')];
+    for (const read of reads) {
+      const error = await read().then(
+        () => undefined,
+        (e: Error) => e,
+      );
+      expect(String(error)).toMatch(/read `keys.anthropic` failed/);
+      expect(String(error)).not.toContain('SECRET');
+    }
+    // an older key is not put in the place of the one that could not be read
+    const older = async () => 'sk-ant-older';
+    await expect(adoptKeys({ from: older, into: store, services: ['anthropic'] })).rejects.toThrow(/read/);
+    secretsProvider.getOne = getOne;
+    expect(await store.revealKey('anthropic')).toBe(KEY);
+  });
+});
+
 describe('fromSection (a host mounted byok under a prefix)', () => {
   it("reads the plain values from the host's effective values and the key from the host's backend under the prefix", async () => {
     const { secrets } = memoryStore();
