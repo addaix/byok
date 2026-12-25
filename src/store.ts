@@ -332,8 +332,10 @@ export function fromSection({
     catalog,
     fuel,
     async values() {
-      const host = await hostRead(effective, unreadableSettings);
-      const own = Object.fromEntries([...PLAIN_FIELDS, FUEL_FIELD].map((name) => [name, host[`${p}.${name}`]]));
+      const own = await hostRead(async () => {
+        const host = await effective();
+        return Object.fromEntries([...PLAIN_FIELDS, FUEL_FIELD].map((name) => [name, host[`${p}.${name}`]]));
+      }, unreadableSettings);
       return plainValuesOf(own, catalog, fuel);
     },
     async revealKey(service) {
@@ -347,7 +349,8 @@ export function fromSection({
 /**
  * The keys of a host section, read and written under `<prefix>.keys.<service>` in the host's
  * secret backend: the `into` (or `from`) of `adoptKeys` when keys move between byok's own store
- * and a host section, so no caller builds those ids by hand.
+ * and a host section, so no caller builds those ids by hand. Every failure of the backend is said in
+ * byok's own words, a cancel of its own included, as in `createByokStore`.
  */
 export function sectionKeys({ secrets, prefix }: { secrets: Pick<SecretBackend, 'reveal' | 'set' | 'delete'>; prefix: string }): Pick<ByokStore, 'revealKey' | 'setKey'> {
   const p = normalPrefix(prefix);
@@ -374,7 +377,7 @@ export function sectionKeys({ secrets, prefix }: { secrets: Pick<SecretBackend, 
  * Copy keys into a store that does not have them yet, from another place (an app's older storage,
  * or byok's own store when moving to a host section). Returns the services whose key was adopted.
  * A key already in `into` is never overwritten. Removing the old copies is the caller's step,
- * once it has checked the new ones.
+ * once it has checked the new ones. A failure of either side names the key and never quotes it.
  */
 export async function adoptKeys({
   from,
@@ -388,10 +391,12 @@ export async function adoptKeys({
 }): Promise<ServiceId[]> {
   const adopted: ServiceId[] = [];
   for (const service of services) {
-    if (await into.revealKey(service)) continue;
-    const old = (await hostRead(() => from(service), () => new Error(`byok: the older \`${keyField(service)}\` could not be read`)))?.trim();
+    const id = keyField(service);
+    if (await guarded('read', id, () => into.revealKey(service))) continue;
+    const found = await hostRead(() => from(service), () => new Error(`byok: the older \`${id}\` could not be read`));
+    const old = typeof found === 'string' ? found.trim() : '';
     if (!old) continue;
-    await into.setKey(service, old);
+    await guarded('write', id, () => into.setKey(service, old));
     adopted.push(service);
   }
   return adopted;

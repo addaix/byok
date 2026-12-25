@@ -244,6 +244,7 @@ describe('fromSection (a host mounted byok under a prefix)', () => {
   });
 
   const refusing = (thrown: unknown) => () => Promise.reject(thrown);
+  const without = async (read: Promise<unknown>) => expect(everythingIn(await read.catch((e: unknown) => e))).not.toContain('SECRET');
   const failures = [new Error(`offline, last reply: ${KEY}`), KEY, new TypeError(KEY)];
 
   it('says in its own words that a read failed', async () => {
@@ -251,7 +252,11 @@ describe('fromSection (a host mounted byok under a prefix)', () => {
       const settings = fromSection({ effective: refusing(thrown), secrets: { reveal: refusing(thrown) }, prefix: 'ai' });
       await expect(settings.revealKey('anthropic')).rejects.toThrow(/^byok secret backend: read `ai\.keys\.anthropic` failed$/);
       await expect(settings.values()).rejects.toThrow(/^byok: the settings could not be read$/);
+      await without(settings.revealKey('anthropic'));
+      await without(settings.values());
     }
+    const unreadable = () => ({ get 'ai.text.service'() { throw new Error(KEY); } });
+    await expect(fromSection({ effective: unreadable, secrets: { reveal: async () => KEY }, prefix: 'ai' }).values()).rejects.toThrow(/^byok: the settings/);
     const atOnce = () => {
       throw new Error(KEY); // not a promise: the call itself
     };
@@ -273,7 +278,35 @@ describe('fromSection (a host mounted byok under a prefix)', () => {
   });
 });
 
+/** All an error says: its name, message, stack, cause and own fields. */
+function everythingIn(error: unknown): string {
+  expect(error).toBeInstanceOf(Error);
+  const { name, message, stack, cause } = error as Error;
+  return [name, message, stack, String(cause), JSON.stringify(error, Object.getOwnPropertyNames(error))].join('\n');
+}
+
 describe('moving keys, when a storage fails', () => {
+  it('says so in its own words for an `into` and a `from` of the caller', async () => {
+    const refuse = () => Promise.reject(new Error(`PUT /vault ${KEY}`));
+    const into = { revealKey: async () => '', setKey: refuse };
+    const from = async () => KEY;
+    const moves: Array<[Parameters<typeof adoptKeys>[0], RegExp]> = [
+      [{ from, into, services: ['openai'] }, /^byok secret backend: write `keys\.openai` failed$/],
+      [{ from, into: { ...into, revealKey: refuse }, services: ['openai'] }, /^byok secret backend: read `keys\.openai` failed$/],
+      [{ from: refuse, into, services: ['openai'] }, /^byok: the older `keys\.openai` could not be read$/],
+    ];
+    for (const [move, words] of moves) {
+      const error = await adoptKeys(move).catch((e: unknown) => e);
+      expect((error as Error).message).toMatch(words);
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
+    const cancelled = () => Promise.reject(new DOMException(KEY, 'AbortError'));
+    await expect(adoptKeys({ from: cancelled, into, services: ['openai'] })).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
+    const noKey = new ModelCallError('no_key', 'none here');
+    await expect(adoptKeys({ from: () => Promise.reject(noKey), into, services: ['openai'] })).rejects.toBe(noKey);
+    expect(await adoptKeys({ from: async () => ({ masked: 'x' }) as never, into, services: ['openai'] })).toEqual([]); // not a key
+  });
+
   it('names the key and the act, whichever side failed', async () => {
     const refuse = () => Promise.reject(new Error(`last reply: ${KEY}`));
     const host = memoryStore().secrets;
