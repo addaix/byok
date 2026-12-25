@@ -23,7 +23,7 @@ import { CATALOG, servicesOf } from './catalog';
 import { DEFAULT_MESSAGES } from './messages';
 import { checkFuelIds, fuelChoices, type FuelSource } from './fuel';
 import { byokDefaults, byokSchema, FUEL_FIELD, fuelChoiceSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
-import { makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
+import { isAbort, makeSecretRef, ModelCallError, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
 
 /** What byok reads: the plain choices, (for a call only) a service's key, and the services offered. */
 export interface ByokSettings {
@@ -119,7 +119,11 @@ async function put<T extends { id: string }>(provider: DataProvider<T>, record: 
 }
 
 /** A secret backend's failure in byok's words: what failed and for which key, never why. */
-class SecretBackendError extends Error {}
+class SecretBackendError extends Error {
+  constructor(what: string, key?: string) {
+    super(`byok secret backend: ${what}${key === undefined ? '' : ` \`${key}\``} failed`);
+  }
+}
 
 /** `call`, its failure in byok's own words: the storage's may carry the stored text. */
 async function guarded<R>(what: string, key: string | undefined, call: () => Promise<R>): Promise<R> {
@@ -127,13 +131,26 @@ async function guarded<R>(what: string, key: string | undefined, call: () => Pro
     return await call();
   } catch (error) {
     if (error instanceof SecretBackendError) throw error; // worded already
-    throw new SecretBackendError(`byok secret backend: ${what}${key === undefined ? '' : ` \`${key}\``} failed`);
+    throw new SecretBackendError(what, key);
   }
 }
 
-/** The part of a secret backend byok's own store uses, whoever wrote it, with its failures in byok's words. */
-const inOwnWords = (secrets: SecretBackend): Pick<SecretBackend, 'get' | 'reveal' | 'set' | 'delete'> => ({
-  get: (key) => guarded('read', key, () => secrets.get(key)),
+/**
+ * A read by the host's own code, its failure as `failed` says it. A cancel stays a cancel (in byok's
+ * words), and an error of byok's own passes, so a host can stop a call with a `ModelCallError`.
+ */
+async function hostRead<R>(read: () => R | Promise<R>, failed: () => Error): Promise<R> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ModelCallError || error instanceof SecretBackendError) throw error;
+    if (isAbort(error)) throw new DOMException(DEFAULT_MESSAGES['call.cancelled'], 'AbortError');
+    throw failed();
+  }
+}
+
+/** What reading, setting and forgetting a key needs of a secret backend, whoever wrote it, with its failures in byok's words. */
+const inOwnWords = (secrets: Pick<SecretBackend, 'reveal' | 'set' | 'delete'>): Pick<SecretBackend, 'reveal' | 'set' | 'delete'> => ({
   reveal: (key) => guarded('read', key, () => secrets.reveal(key)),
   set: (key, value) => guarded('write', key, () => secrets.set(key, value)),
   delete: (key) => guarded('delete', key, () => secrets.delete(key)),
@@ -172,6 +189,9 @@ export function dataProviderSecretBackend(provider: DataProvider<SecretRecord>, 
 /** This browser's keys, on this device, under `<namespace>:secrets`. */
 export const deviceSecretBackend = ({ namespace = DEFAULT_NAMESPACE }: { namespace?: string } = {}): SecretBackend =>
   dataProviderSecretBackend(createLocalStorageProvider<SecretRecord>({ storageKey: `${namespace}:secrets` }));
+
+/** Not the storage's own words: they may quote what it holds. */
+const unreadableSettings = () => new Error('byok: the settings could not be read');
 
 /** The plain values in `raw` that the schema accepts; the rest fall back to their defaults. */
 function plainValuesOf(raw: Record<string, unknown>, catalog: Catalog, fuel: readonly FuelSource[] = []): ByokPlainValues {
@@ -215,14 +235,14 @@ export function createByokStore({
 } = {}): ByokStore {
   checkFuelIds(fuel);
   const plain = config ?? createLocalStorageProvider<ValuesRecord>({ storageKey: `${namespace}:settings` });
-  const keys = inOwnWords(secrets ?? deviceSecretBackend({ namespace }));
+  const backend = secrets ?? deviceSecretBackend({ namespace });
+  const keys = inOwnWords(backend);
   const schemaShape = byokSchema({ catalog }).shape as Record<string, { parse(v: unknown): unknown }>;
   const record = async () => {
     try {
       return await getOrUndefined(plain, VALUES_ID);
     } catch {
-      // Not the storage's own words: they may quote what it holds.
-      throw new Error('byok: the settings could not be read');
+      throw unreadableSettings();
     }
   };
   const stored = async () => (await record())?.values ?? {};
@@ -238,7 +258,9 @@ export function createByokStore({
     },
     async load() {
       const refs: ByokView['keys'] = {};
-      for (const service of servicesOf(catalog)) refs[service] = await keys.get(keyField(service));
+      for (const service of servicesOf(catalog)) {
+        refs[service] = await guarded('read', keyField(service), () => backend.get(keyField(service)));
+      }
       return { values: await values(), keys: refs };
     },
     async hasSavedChoice() {
@@ -286,6 +308,8 @@ const normalPrefix = (prefix: string) => prefix.trim().replace(/\.+$/, '');
  * `effective` returns the host's effective values, keyed as the host keys them (`ai.text.service`);
  * a zodal-dials store's `getState().effective` or a resolution's `effective` is exactly that.
  * `secrets` is the host's secret backend, where a mounted key lives under `<prefix>.keys.<service>`.
+ * A failed read of either is said in byok's own words; a `ModelCallError` the host throws passes as it
+ * is, and a cancel stays a cancel.
  */
 export function fromSection({
   effective,
@@ -308,12 +332,15 @@ export function fromSection({
     catalog,
     fuel,
     async values() {
-      const host = await effective();
-      const own = Object.fromEntries([...PLAIN_FIELDS, FUEL_FIELD].map((name) => [name, host[`${p}.${name}`]]));
+      const own = await hostRead(async () => {
+        const host = await effective();
+        return Object.fromEntries([...PLAIN_FIELDS, FUEL_FIELD].map((name) => [name, host[`${p}.${name}`]]));
+      }, unreadableSettings);
       return plainValuesOf(own, catalog, fuel);
     },
     async revealKey(service) {
-      const key = await secrets.reveal(`${p}.${keyField(service)}`);
+      const id = `${p}.${keyField(service)}`;
+      const key = await hostRead(() => secrets.reveal(id), () => new SecretBackendError('read', id));
       return typeof key === 'string' ? key : '';
     },
   };
@@ -322,24 +349,26 @@ export function fromSection({
 /**
  * The keys of a host section, read and written under `<prefix>.keys.<service>` in the host's
  * secret backend: the `into` (or `from`) of `adoptKeys` when keys move between byok's own store
- * and a host section, so no caller builds those ids by hand.
+ * and a host section, so no caller builds those ids by hand. Every failure of the backend is said in
+ * byok's own words, a cancel of its own included, as in `createByokStore`.
  */
 export function sectionKeys({ secrets, prefix }: { secrets: Pick<SecretBackend, 'reveal' | 'set' | 'delete'>; prefix: string }): Pick<ByokStore, 'revealKey' | 'setKey'> {
   const p = normalPrefix(prefix);
   if (!p) throw new Error('byok sectionKeys: the prefix must be a non-empty string');
   const id = (service: ServiceId) => `${p}.${keyField(service)}`;
+  const keys = inOwnWords(secrets);
   return {
     async revealKey(service) {
-      const key = await secrets.reveal(id(service));
+      const key = await keys.reveal(id(service));
       return typeof key === 'string' ? key : '';
     },
     async setKey(service, key) {
       const trimmed = key.trim();
       if (!trimmed) {
-        await secrets.delete(id(service));
+        await keys.delete(id(service));
         return makeSecretRef(id(service), false);
       }
-      return secrets.set(id(service), trimmed);
+      return keys.set(id(service), trimmed);
     },
   };
 }
@@ -348,7 +377,7 @@ export function sectionKeys({ secrets, prefix }: { secrets: Pick<SecretBackend, 
  * Copy keys into a store that does not have them yet, from another place (an app's older storage,
  * or byok's own store when moving to a host section). Returns the services whose key was adopted.
  * A key already in `into` is never overwritten. Removing the old copies is the caller's step,
- * once it has checked the new ones.
+ * once it has checked the new ones. A failure of either side names the key and never quotes it.
  */
 export async function adoptKeys({
   from,
@@ -362,10 +391,12 @@ export async function adoptKeys({
 }): Promise<ServiceId[]> {
   const adopted: ServiceId[] = [];
   for (const service of services) {
-    if (await into.revealKey(service)) continue;
-    const old = (await from(service))?.trim();
+    const id = keyField(service);
+    if (await guarded('read', id, () => into.revealKey(service))) continue;
+    const found = await hostRead(() => from(service), () => new Error(`byok: the older \`${id}\` could not be read`));
+    const old = typeof found === 'string' ? found.trim() : '';
     if (!old) continue;
-    await into.setKey(service, old);
+    await guarded('write', id, () => into.setKey(service, old));
     adopted.push(service);
   }
   return adopted;
