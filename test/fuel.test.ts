@@ -16,6 +16,7 @@ import {
   mostUsedWindow,
   FUEL_WIRE,
   pickFuel,
+  type FuelPick,
   type FuelSource,
   type FuelUsage,
   type SecretRecord,
@@ -227,17 +228,23 @@ describe('endpointSource', () => {
   });
 
   it('takes nothing from a cancelled hello, even one that is answered', async () => {
-    const { source, answers } = handAnswered();
-    const first = source.probe();
-    answers[0]!({ unit: 'none' });
-    const stands = await first;
-    const controller = new AbortController();
-    const cancelled = source.probe({ fresh: true, signal: controller.signal });
-    controller.abort();
-    answers[1]!({ unit: 'credits' });
-    await cancelled;
-    expect(await source.probe()).toBe(stands);
-    expect(answers).toHaveLength(2);
+    for (const late of [{ unit: 'credits' }, 503]) {
+      const { source, answers, usage, call } = handAnswered();
+      const first = source.probe();
+      answers[0]!({ unit: 'none' });
+      const stands = await first;
+      const controller = new AbortController();
+      const cancelled = source.probe({ fresh: true, signal: controller.signal });
+      controller.abort();
+      answers[1]!(late);
+      await cancelled;
+      const next = source.probe();
+      expect(answers).toHaveLength(2); // remembered: not asked again
+      expect(await next).toBe(stands);
+      await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
+      await call('two');
+      expect(usage[0]!.unit).toBe('none');
+    }
   });
 
   it('takes the unit of a hello that a failed call overtook', async () => {
@@ -487,6 +494,15 @@ describe('pickFuel and makeModelCall', () => {
         if (fuel.length && failing === 'reveal') await started; // the source answers: no key is read
         else await expect(started).rejects.toMatchObject({ name: 'AbortError' });
       }
+    }
+    for (const chosen of ['up', 'key']) {
+      // a pick made before: only the read after it is left to cancel
+      const controller = new AbortController();
+      const read = <T,>(value: T) => async () => (controller.abort(), value);
+      const settings = fromSection({ effective: read({}), secrets: { reveal: read(KEY) }, prefix: 'ai', fuel: [up()] });
+      const status = { ready: true, label: chosen };
+      const pick = (chosen === 'key' ? { id: 'key', status } : { id: 'up', status, source: up() }) as FuelPick;
+      await expect(makeModelCall(settings, { pick, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
     }
   });
 

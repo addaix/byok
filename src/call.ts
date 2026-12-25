@@ -210,7 +210,7 @@ export interface MakeModelCallOptions extends ModelCallOptions {
    * no extra spend") so the call uses exactly that fuel. Left out, the fuel is picked here.
    */
   pick?: FuelPick;
-  /** Cancels what is done here before the call is ready: the pick (the probes) and the reads. An AbortError then. */
+  /** Cancels the pick (the probes) when it is made here. Aborted before the call is ready: an AbortError, once a read under way has ended. */
   signal?: AbortSignal;
 }
 
