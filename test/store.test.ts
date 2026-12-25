@@ -200,14 +200,11 @@ describe('a store kept elsewhere, when a read fails', () => {
     for (const [act, what] of failures) {
       await expect(act()).rejects.toThrow(new RegExp(`^byok secret backend: ${what} \`keys\\.anthropic\` failed$`));
     }
-  });
-
-  it('leaves a cancel a cancel, and a ModelCallError itself, when the secret backend throws one', async () => {
-    const { config, secrets } = memoryStore();
-    const throwing = (error: unknown) => createByokStore({ config, secrets: { ...secrets, reveal: () => Promise.reject(error) } }).revealKey('anthropic');
-    await expect(throwing(new DOMException(`stopped at ${KEY}`, 'AbortError'))).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
-    const noKey = new ModelCallError('no_key', 'none here');
-    await expect(throwing(noKey)).rejects.toBe(noKey);
+    // whatever it threw: an abort of the storage's own is no cancel by the person
+    for (const thrown of [new DOMException(KEY, 'AbortError'), new ModelCallError('no_key', KEY), KEY]) {
+      const throwing = createByokStore({ config, secrets: { ...secrets, reveal: () => Promise.reject(thrown) } });
+      await expect(throwing.revealKey('anthropic')).rejects.toThrow(/^byok secret backend: read `keys\.anthropic` failed$/);
+    }
   });
 
   it('never takes an unreadable key for no key, nor says what the storage answered', async () => {

@@ -169,7 +169,8 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
   let inFlight: Promise<FuelStatus> | undefined;
   let generation = 0; // a hello started before a failed call must not bring `ready` back
   let asked = 0; // hellos are numbered as they are sent
-  let newest = 0; // the latest of those that answered: an older one that lands after it changes nothing
+  let newestAnswered = 0; // an older one that lands after it does not change `ready`
+  let heardFrom = 0; // the hello `heard` and `heardUnit` come from; a failure says neither
   const nameOf = () => options.label ?? heard ?? id;
 
   async function hello(number: number, signal?: AbortSignal): Promise<FuelStatus> {
@@ -183,9 +184,9 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       const said = cleanLabel(fuel.label);
       const label = options.label ?? said ?? heard ?? id;
       const unit = typeof fuel.unit === 'string' && UNITS.has(fuel.unit) ? (fuel.unit as FuelUnit) : 'usd';
-      if (number > newest) {
+      if (!signal?.aborted && number > heardFrom) {
         // Heard even when it says "no credit", or when a call failed meanwhile.
-        newest = number;
+        heardFrom = number;
         heard = said ?? heard;
         heardUnit = unit;
       }
@@ -215,10 +216,10 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       const started = generation;
       const number = ++asked;
       const answer = hello(number, signal).then((status) => {
-        if (number < newest) return status;
-        if (!signal?.aborted) newest = number; // a failure is an answer too; a cancel is none
+        if (signal?.aborted || number < newestAnswered) return status; // a cancel is no answer
+        newestAnswered = number;
         if (!status.ready) ready = undefined; // a failure is never reused
-        else if (!signal?.aborted && started === generation) ready = { status, at: Date.now() };
+        else if (started === generation) ready = { status, at: Date.now() };
         return status;
       });
       if (!signal) {

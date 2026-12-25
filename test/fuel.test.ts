@@ -206,9 +206,38 @@ describe('endpointSource', () => {
       expect(await newer).toMatchObject({ ready: false });
       answers[0]!({ unit: 'none' });
       await older;
-      void source.probe();
+      const next = source.probe();
       expect(answers).toHaveLength(cancelled ? 2 : 3); // 3: asked again
+      answers[2]?.({ unit: 'none' });
+      expect(await next).toMatchObject({ ready: true });
     }
+  });
+
+  it('keeps the unit an older hello said when the newer one failed', async () => {
+    const { source, answers, usage, call } = handAnswered();
+    const older = source.probe({ signal: new AbortController().signal });
+    const newer = source.probe();
+    answers[1]!(503);
+    await newer;
+    answers[0]!({ label: 'Team relay', unit: 'credits', balance: 5 });
+    await older;
+    await expect(call('one')).rejects.toThrow(/Team relay/);
+    await call('two');
+    expect(usage[0]!.unit).toBe('credits');
+  });
+
+  it('takes nothing from a cancelled hello, even one that is answered', async () => {
+    const { source, answers } = handAnswered();
+    const first = source.probe();
+    answers[0]!({ unit: 'none' });
+    const stands = await first;
+    const controller = new AbortController();
+    const cancelled = source.probe({ fresh: true, signal: controller.signal });
+    controller.abort();
+    answers[1]!({ unit: 'credits' });
+    await cancelled;
+    expect(await source.probe()).toBe(stands);
+    expect(answers).toHaveLength(2);
   });
 
   it('takes the unit of a hello that a failed call overtook', async () => {
@@ -444,6 +473,20 @@ describe('pickFuel and makeModelCall', () => {
       const stops: FuelSource = { id: 'stops', probe: async () => (controller.abort(), { ready: false, label: 'Stops', code: 'no_source' }), modelCall: () => async () => '' };
       const settings = fromSection({ effective: () => ({}), secrets: { reveal: async () => reveal }, prefix: 'ai', fuel: [stops] });
       await expect(makeModelCall(settings, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    }
+    for (const fuel of [[], [up()]]) {
+      for (const failing of ['effective', 'reveal']) {
+        const controller = new AbortController();
+        const stops = (name: string) => async () => {
+          if (name !== failing) return {} as never;
+          controller.abort();
+          throw new Error('offline');
+        };
+        const settings = fromSection({ effective: stops('effective'), secrets: { reveal: stops('reveal') }, prefix: 'ai', fuel });
+        const started = makeModelCall(settings, { signal: controller.signal });
+        if (fuel.length && failing === 'reveal') await started; // the source answers: no key is read
+        else await expect(started).rejects.toMatchObject({ name: 'AbortError' });
+      }
     }
   });
 

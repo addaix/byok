@@ -23,7 +23,7 @@ import { CATALOG, servicesOf } from './catalog';
 import { DEFAULT_MESSAGES } from './messages';
 import { checkFuelIds, fuelChoices, type FuelSource } from './fuel';
 import { byokDefaults, byokSchema, FUEL_FIELD, fuelChoiceSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
-import { isAbort, isModelCallError, makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
+import { makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
 
 /** What byok reads: the plain choices, (for a call only) a service's key, and the services offered. */
 export interface ByokSettings {
@@ -126,8 +126,7 @@ async function guarded<R>(what: string, key: string | undefined, call: () => Pro
   try {
     return await call();
   } catch (error) {
-    if (error instanceof SecretBackendError || isModelCallError(error)) throw error; // byok's words already
-    if (isAbort(error)) throw new DOMException(DEFAULT_MESSAGES['call.cancelled'], 'AbortError');
+    if (error instanceof SecretBackendError) throw error; // worded already
     throw new SecretBackendError(`byok secret backend: ${what}${key === undefined ? '' : ` \`${key}\``} failed`);
   }
 }
