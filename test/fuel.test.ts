@@ -496,6 +496,44 @@ describe('pickFuel and makeModelCall', () => {
     expect(everythingIn(error)).not.toContain('SECRET');
   });
 
+  it('leaves a cancel a cancel, and a ModelCallError itself, when the cap of a reply throws one', async () => {
+    const { fetch } = fakeEndpoint({});
+    const noKey = new ModelCallError('no_key', 'none here');
+    const capped = (error: unknown, signal?: AbortSignal) =>
+      endpointSource({ url: '/x', fetch }).modelCall({ maxOutputTokens: () => { throw error; } })('hi', { signal });
+    await expect(capped(noKey)).rejects.toBe(noKey);
+    for (const stopped of [capped(new DOMException(KEY, 'AbortError')), capped(new Error(KEY), AbortSignal.abort())]) {
+      await expect(stopped).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
+    }
+  });
+
+  it('words a setting that fails when it is looked at, at the first read or a later one', async () => {
+    const failing = (field: string) => Object.defineProperty({ 'text.service': 'anthropic', 'text.model': '' }, field, { get() { throw new Error(KEY); } });
+    const fine = { 'text.service': 'anthropic', 'text.model': '' };
+    const settings = (first: object, later: object, fuel: FuelSource[]) => {
+      const answers = [first];
+      return { catalog: CATALOG, values: async () => (answers.shift() ?? later) as never, revealKey: async () => KEY, fuel };
+    };
+    const cases = [
+      [pickFuel, failing('fuel.source'), fine, []],
+      [pickFuel, fine, failing('text.service'), []],
+      [makeModelCall, fine, failing('text.model'), [up()]],
+    ] as const;
+    for (const [start, first, later, fuel] of cases) {
+      const error = await start(settings(first, later, [...fuel])).then(() => undefined, (e: unknown) => e);
+      expect(error).toMatchObject({ name: 'ModelCallError', code: 'no_source', message: 'Could not read the AI settings.' });
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
+  });
+
+  it('fails as a ModelCallError when the service is unknown and no source answers', async () => {
+    const down = endpointSource({ url: '/x', id: 'down', fetch: fakeEndpoint({ helloStatus: 503 }).fetch });
+    const values = async () => ({ 'text.service': KEY, 'text.model': '' }) as never;
+    const error = await makeModelCall({ catalog: CATALOG, values, revealKey: async () => KEY, fuel: [down] }).then(() => undefined, (e: unknown) => e);
+    expect(error).toMatchObject({ name: 'ModelCallError', code: 'no_source' });
+    expect(everythingIn(error)).not.toContain('SECRET');
+  });
+
   it("leaves a cancel a cancel, and a ModelCallError itself, when the host's read throws one", async () => {
     const noKey = new ModelCallError('no_key', 'none here');
     const reading = (error: unknown) =>

@@ -34,9 +34,9 @@ export function toModelCallError(
   info: Pick<ServiceInfo, 'name'>,
   { model = '', messages }: { model?: string; messages?: MessagesInput } = {},
 ): ModelCallError {
-  if (error instanceof ModelCallError) return error;
   // The AI SDK retries a 429 or a 5xx, then throws a RetryError holding the last failure.
   const last = RetryError.isInstance(error) ? error.lastError : error;
+  if (last instanceof ModelCallError) return last;
   if (APICallError.isInstance(last)) {
     return plainError(codeFor(last.statusCode, last.responseBody ?? ''), info, { model, status: last.statusCode, messages });
   }
@@ -229,9 +229,14 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
     const pick = given ?? (await unlessCancelled(() => readSettings(options.messages, () => pickFuel(settings, { messages: options.messages, signal }))));
     if (pick.source) {
       if (!pick.status.ready) throw plainError(pick.status.code, { name: pick.status.label }, { messages: options.messages });
-      const values = await unlessCancelled(() => readSettings(options.messages, () => settings.values()));
+      const chosen = await unlessCancelled(() =>
+        readSettings(options.messages, async () => {
+          const values = await settings.values();
+          return { service: values['text.service'], model: values['text.model'] };
+        }),
+      );
       const catalog = options.catalog ?? settings.catalog;
-      const model = values['text.model'] ? modelChoice(values['text.service'], values['text.model'], catalog).id : undefined;
+      const model = chosen.model ? modelChoice(chosen.service, chosen.model, catalog).id : undefined;
       const { maxOutputTokens, onUsage, messages, system } = options;
       const sourceCall = pick.source.modelCall({ model, system, maxOutputTokens, onUsage, messages });
       const name = pick.status.label;

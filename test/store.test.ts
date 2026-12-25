@@ -60,6 +60,7 @@ describe('modelChoice', () => {
     expect(modelChoice('anthropic', '').id).toBe('claude-opus-5-5');
     expect(modelChoice('openai', 'claude-opus-5-5').id).toBe('gpt-5.5');
     expect(() => serviceInfo('google', { openai: OPENAI })).toThrow(/does not offer the service "google"/);
+    expect(() => serviceInfo('constructor' as never)).toThrow(/does not offer the service that is asked for/);
     expect(Object.keys(CATALOG)).toEqual(['anthropic', 'openai', 'google']);
   });
 });

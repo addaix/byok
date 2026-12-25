@@ -135,9 +135,9 @@ export type ModelCallErrorCode =
   | 'no_vision';
 
 /**
- * A failed call, in words for the person. A host may throw one of its own from the reads of
- * `fromSection`, from a hand-written `ByokSettings` or from the `fetch` of `modelCall`: it reaches
- * the caller as it is, so its message is a sentence for the person, never the text of an error.
+ * A failed call, in words for the person. Where a host's own code throws one (a read of
+ * `fromSection` or of a hand-written `ByokSettings`, the `fetch` of `modelCall`), the call may pass
+ * it on as it is: its message is a sentence for the person, never the text of an error.
  */
 export class ModelCallError extends Error {
   // `override`: Error already has a `name`; this one lets a page tell it apart.

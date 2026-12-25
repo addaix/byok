@@ -34,7 +34,7 @@ export const anthropicReply = (text: string, stop_reason = 'end_turn') => ({
 export function everythingIn(error: unknown): string {
   if (!(error instanceof Error)) throw new Error('not an Error');
   const { name, message, stack, cause } = error;
-  return [name, message, stack, String(cause), inspect(error, { depth: Infinity, showHidden: true })].join('\n');
+  return [name, message, stack, String(cause), inspect(error, { depth: Infinity, showHidden: true, getters: true, maxArrayLength: null, maxStringLength: null })].join('\n');
 }
 
 /** byok's own store over in-memory providers; `config` and `secretsProvider` are exposed for inspection. */

@@ -248,8 +248,10 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
         let cap: number | undefined;
         try {
           cap = typeof maxOutputTokens === 'function' ? maxOutputTokens(words) : maxOutputTokens;
-        } catch {
-          throw plainError('failed', { name: nameOf() }, { model: model ?? '', messages }); // the app's own, as in `modelCall`
+        } catch (error) {
+          if (isAbort(error) || signal?.aborted) throw cancelled(messages);
+          if (error instanceof ModelCallError) throw error;
+          throw plainError('failed', { name: nameOf() }, { model: model ?? '', messages }); // not `fail`: the source is fine
         }
         const body = {
           wire: FUEL_WIRE,

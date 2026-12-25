@@ -3,8 +3,9 @@
  * only, a reply comes back as text, and every failure becomes a plain sentence that never contains
  * the key. No real service is called.
  */
+import { RetryError } from 'ai';
 import { describe, expect, it } from 'vitest';
-import { makeModelCall, modelCall, resolveModel, type KeyedChoice } from '../src/call';
+import { makeModelCall, modelCall, resolveModel, toModelCallError, type KeyedChoice } from '../src/call';
 import { FATAL_CODES, isModelCallError, ModelCallError, OPENAI } from '../src';
 import { anthropicReply, everythingIn, fakeTransport, memoryStore, type Sent } from './helpers';
 
@@ -208,6 +209,12 @@ describe('the paths a review found', () => {
     }));
     expect(error.code).toBe('bad_key');
     expect(FATAL_CODES.has(error.code)).toBe(true);
+  });
+
+  it("passes a host's own ModelCallError on after a retry too", () => {
+    const own = new ModelCallError('no_credit', 'my own sentence');
+    const retried = new RetryError({ message: 'gave up', reason: 'errorNotRetryable', errors: [new Error('busy'), own] });
+    expect(toModelCallError(retried, OPENAI)).toBe(own);
   });
 
   it('isModelCallError recognises the error by name and code', () => {

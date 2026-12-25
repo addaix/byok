@@ -112,8 +112,7 @@ export interface FuelPick {
 
 /** The person's own key as a status: ready when one is set for the chosen service, not answering when it cannot be read. */
 async function keyStatus(settings: ByokSettings, messages?: MessagesInput): Promise<FuelStatus> {
-  const values = await readSettings(messages, () => settings.values());
-  const service = values['text.service'];
+  const service = await readSettings(messages, async () => (await settings.values())['text.service']);
   const name = serviceInfo(service, settings.catalog ?? CATALOG).name;
   const label = say(resolveMessages(messages), 'fuel.key_label', { name });
   try {
@@ -168,7 +167,7 @@ export async function pickFuel(
   { signal, fresh, messages, timeoutMs = PICK_TIMEOUT_MS }: PickFuelOptions = {},
 ): Promise<FuelPick> {
   const sources = settings.fuel ?? [];
-  const choice = (await readSettings(messages, () => settings.values()))['fuel.source'] ?? AUTO_FUEL;
+  const choice = await readSettings(messages, async () => (await settings.values())['fuel.source'] ?? AUTO_FUEL);
   const probe = (source: FuelSource): Promise<FuelStatus> => {
     const down: FuelStatus = { ready: false, label: source.id, code: 'no_source' };
     let timer: ReturnType<typeof setTimeout> | undefined;
