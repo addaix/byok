@@ -9,12 +9,14 @@
  * The key read from the settings is sent to its own service and nowhere else: one driver per
  * service, and the registry below is a plain object, so which service gets which key is visible
  * in one place. Every failure comes back as a `ModelCallError`, a plain sentence that never
- * contains the key; a cancel stays an AbortError.
+ * contains the key; a cancel stays an AbortError, in byok's words. A `ModelCallError` that a host's
+ * own code throws (its `fetch`, its settings) passes as it is, so put no text of a storage or a
+ * service in one.
  */
 import { APICallError, generateText, RetryError, type LanguageModel } from 'ai';
 import { CATALOG, modelChoice, serviceInfo } from './catalog';
-import { codeFor, plainError } from './errors';
-import { resolveMessages, type MessagesInput } from './messages';
+import { cancelled, codeFor, plainError, readSettings } from './errors';
+import type { MessagesInput } from './messages';
 import { pickFuel, type FuelPick, type FuelUsage } from './fuel';
 import type { ByokSettings } from './store';
 import { anthropic } from './services/anthropic';
@@ -104,18 +106,6 @@ async function choiceFrom(settings: ByokSettings, messages?: MessagesInput): Pro
   });
 }
 
-/** A read of the settings, its failure in byok's words: a host's storage may quote what it holds. */
-async function readSettings<T>(messages: MessagesInput | undefined, read: () => Promise<T>): Promise<T> {
-  try {
-    return await read();
-  } catch (error) {
-    if (error instanceof ModelCallError) throw error;
-    const words = resolveMessages(messages);
-    if (isAbort(error)) throw new DOMException(words['call.cancelled'], 'AbortError');
-    throw new ModelCallError('no_source', words['panel.load_failed']);
-  }
-}
-
 /** `resolveChoice` for what the settings say (their catalog unless `options.catalog` is given). */
 export async function resolveModel(settings: ByokSettings, options: CallOptionsIn = {}): Promise<ResolvedModel> {
   return resolveChoice(await choiceFrom(settings, options.messages), { catalog: settings.catalog, ...options });
@@ -195,10 +185,9 @@ export function modelCall(choice: KeyedChoice, options: ModelCallOptions = {}): 
       if (finishReason !== 'stop' || !text.trim()) throw fail('failed'); // an empty reply is no answer either
       return text;
     } catch (error) {
-      if (isAbort(error)) throw error;
-      // Cancelled while a failure was arriving: still a cancel, and never the raw SDK error,
-      // which carries the service's response body (it can quote the key).
-      if (signal?.aborted) throw new DOMException(resolveMessages(messages)['call.cancelled'], 'AbortError');
+      // Cancelled, or cancelled while a failure was arriving: a cancel, and never the raw error,
+      // which carries the words of the service, or of the host's `fetch`.
+      if (isAbort(error) || signal?.aborted) throw cancelled(messages);
       throw toModelCallError(error, info, { model: model.id, messages });
     }
   };
@@ -227,7 +216,7 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
   const { pick: given, signal, ...callOptions } = options;
   options = callOptions;
   const stopIfCancelled = () => {
-    if (signal?.aborted) throw new DOMException(resolveMessages(options.messages)['call.cancelled'], 'AbortError');
+    if (signal?.aborted) throw cancelled(options.messages);
   };
   /** A cancel during `read` is an AbortError, whatever it said: a cancelled probe says "not answering". */
   const unlessCancelled = async <T>(read: () => Promise<T>): Promise<T> => {
@@ -239,7 +228,7 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
   };
   stopIfCancelled();
   if (settings.fuel?.length) {
-    const pick = given ?? (await unlessCancelled(() => readSettings(options.messages, () => pickFuel(settings, { messages: options.messages, signal }))));
+    const pick = given ?? (await unlessCancelled(() => pickFuel(settings, { messages: options.messages, signal })));
     if (pick.source) {
       if (!pick.status.ready) throw plainError(pick.status.code, { name: pick.status.label }, { messages: options.messages });
       const values = await unlessCancelled(() => readSettings(options.messages, () => settings.values()));

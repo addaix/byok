@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { adoptKeys, sectionKeys, ANTHROPIC, byokDefaults, byokSchema, CATALOG, createByokStore, fromSection, keyField, ModelCallError, modelChoice, OPENAI, serviceInfo } from '../src';
-import { memoryStore } from './helpers';
+import { everythingIn, memoryStore } from './helpers';
 
 const KEY = 'sk-ant-api03-SECRETSECRETSECRET-1234';
 
@@ -207,6 +207,25 @@ describe('a store kept elsewhere, when a read fails', () => {
     }
   });
 
+  it('answers with a ref of its own, whatever the secret backend of the caller returns', async () => {
+    const { config, secrets } = memoryStore();
+    const told = (isSet: boolean) => async () => ({ _tag: 'SecretRef' as const, key: KEY, isSet, masked: KEY, value: KEY });
+    const chatty = { ...secrets, get: told(true), set: told(true) };
+    const store = createByokStore({ config, secrets: chatty });
+    const set = { _tag: 'SecretRef', isSet: true, masked: '•••• (set)' };
+    expect(await store.setKey('anthropic', KEY)).toEqual({ ...set, key: 'keys.anthropic' });
+    expect((await store.load()).keys.anthropic).toEqual({ ...set, key: 'keys.anthropic' });
+    expect(await sectionKeys({ secrets: chatty, prefix: 'ai' }).setKey('openai', KEY)).toEqual({ ...set, key: 'ai.keys.openai' });
+    // whether it is set is the backend's to say; one that says nothing has written what it was given
+    const refused = createByokStore({ config, secrets: { ...secrets, get: told(false), set: told(false) } });
+    expect((await refused.setKey('anthropic', KEY)).isSet).toBe(false);
+    expect((await refused.load()).keys.anthropic).toMatchObject({ isSet: false, masked: 'not set' });
+    const silent = async () => undefined as never;
+    const quiet = createByokStore({ config, secrets: { ...secrets, get: silent, set: silent } });
+    expect((await quiet.setKey('anthropic', KEY)).isSet).toBe(true);
+    expect((await quiet.load()).keys.anthropic).toMatchObject({ isSet: false });
+  });
+
   it('never takes an unreadable key for no key, nor says what the storage answered', async () => {
     const { store, secretsProvider } = memoryStore();
     await store.setKey('anthropic', KEY);
@@ -277,13 +296,6 @@ describe('fromSection (a host mounted byok under a prefix)', () => {
     }
   });
 });
-
-/** All an error says: its name, message, stack, cause and own fields. */
-function everythingIn(error: unknown): string {
-  expect(error).toBeInstanceOf(Error);
-  const { name, message, stack, cause } = error as Error;
-  return [name, message, stack, String(cause), JSON.stringify(error, Object.getOwnPropertyNames(error))].join('\n');
-}
 
 describe('moving keys, when a storage fails', () => {
   it('says so in its own words for an `into` and a `from` of the caller', async () => {

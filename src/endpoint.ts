@@ -15,9 +15,9 @@
  * shown or kept: only its code. Its label is shortened and its answer is data: a page parses or
  * displays it as text, never as HTML. Plain `fetch`, no AI SDK: entry `@addaix/byok`.
  */
-import { codeFor, plainError } from './errors';
+import { cancelled, codeFor, plainError } from './errors';
 import type { FuelAllowance, FuelSource, FuelStatus, PromptFuelSource, FuelUnit, FuelWindow, SourceCallOptions } from './fuel';
-import { resolveMessages, type MessagesInput } from './messages';
+import type { MessagesInput } from './messages';
 import { isAbort, ModelCallError, promptNonText, promptText, type ModelCall, type ModelCallErrorCode } from './types';
 
 /** The wire version this client speaks. */
@@ -316,8 +316,4 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       };
     },
   };
-}
-
-function cancelled(messages?: MessagesInput): DOMException {
-  return new DOMException(resolveMessages(messages)['call.cancelled'], 'AbortError');
 }

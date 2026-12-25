@@ -134,6 +134,10 @@ export type ModelCallErrorCode =
   /** The prompt holds pictures and the chosen model (or AI fuel) cannot read them. */
   | 'no_vision';
 
+/**
+ * A failed call, in words for the person. byok never rewords one, also when a host's own code throws
+ * it (a `fetch`, a settings read), so a host puts no text of its storage or of a service in one.
+ */
 export class ModelCallError extends Error {
   // `override`: Error already has a `name`; this one lets a page tell it apart.
   override name = 'ModelCallError';

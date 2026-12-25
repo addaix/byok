@@ -149,10 +149,13 @@ async function hostRead<R>(read: () => R | Promise<R>, failed: () => Error): Pro
   }
 }
 
+/** byok's own ref of a key, from what a host's `get` or `set` returned: only its `isSet` is read. */
+const ownRef = (key: string, given: SecretRef | undefined, whenUnsaid: boolean): SecretRef => makeSecretRef(key, Boolean(given?.isSet ?? whenUnsaid));
+
 /** What reading, setting and forgetting a key needs of a secret backend, whoever wrote it, with its failures in byok's words. */
 const inOwnWords = (secrets: Pick<SecretBackend, 'reveal' | 'set' | 'delete'>): Pick<SecretBackend, 'reveal' | 'set' | 'delete'> => ({
   reveal: (key) => guarded('read', key, () => secrets.reveal(key)),
-  set: (key, value) => guarded('write', key, () => secrets.set(key, value)),
+  set: async (key, value) => ownRef(key, await guarded('write', key, () => secrets.set(key, value)), value !== ''),
   delete: (key) => guarded('delete', key, () => secrets.delete(key)),
 });
 
@@ -259,7 +262,8 @@ export function createByokStore({
     async load() {
       const refs: ByokView['keys'] = {};
       for (const service of servicesOf(catalog)) {
-        refs[service] = await guarded('read', keyField(service), () => backend.get(keyField(service)));
+        const id = keyField(service);
+        refs[service] = ownRef(id, await guarded('read', id, () => backend.get(id)), false);
       }
       return { values: await values(), keys: refs };
     },
@@ -270,7 +274,7 @@ export function createByokStore({
       for (const [name, value] of Object.entries(patch)) {
         if (name === FUEL_FIELD) {
           if (!fuel.length || !fuelChoices(fuel).includes(fuelChoiceSchema.parse(value))) {
-            throw new Error(`byok: "${String(value)}" is not an AI fuel this app offers`);
+            throw new Error(`byok: the value of ${FUEL_FIELD} is not an AI fuel this app offers`);
           }
           continue;
         }

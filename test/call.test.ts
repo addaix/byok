@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeModelCall, modelCall, resolveModel, type KeyedChoice } from '../src/call';
 import { FATAL_CODES, isModelCallError, ModelCallError, OPENAI } from '../src';
-import { anthropicReply, fakeTransport, memoryStore, type Sent } from './helpers';
+import { anthropicReply, everythingIn, fakeTransport, memoryStore, type Sent } from './helpers';
 
 const KEY = 'sk-ant-api03-SECRETSECRETSECRET-1234';
 const OPENAI_KEY = 'sk-proj-SECRETSECRETSECRET-5678';
@@ -167,6 +167,18 @@ describe('modelCall', () => {
     expect(reached).toBe(true);
     controller.abort();
     await expect(call).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('an AbortError of the host', () => {
+  it('is a cancel in the words of byok, or of the host\'s messages', async () => {
+    const thrown = Object.assign(new Error(`stopped with ${OPENAI_KEY}`, { cause: OPENAI_KEY }), { name: 'AbortError', headers: OPENAI_KEY });
+    const fetch = (() => Promise.reject(thrown)) as typeof globalThis.fetch;
+    for (const [messages, said] of [[undefined, 'The call was cancelled.'], [{ 'call.cancelled': 'Annulé.' }, 'Annulé.']] as const) {
+      const error = await modelCall({ service: 'openai', model: '', apiKey: OPENAI_KEY }, { fetch, maxRetries: 0, messages })('hi').catch((e: unknown) => e);
+      expect(error).toMatchObject({ name: 'AbortError', message: said });
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
   });
 });
 

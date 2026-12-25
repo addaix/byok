@@ -29,6 +29,13 @@ export const anthropicReply = (text: string, stop_reason = 'end_turn') => ({
   stop_reason, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 3 },
 });
 
+/** All an error says: its name, message, stack, cause and own fields. */
+export function everythingIn(error: unknown): string {
+  if (!(error instanceof Error)) throw new Error('not an Error');
+  const { name, message, stack, cause } = error;
+  return [name, message, stack, String(cause), JSON.stringify(error, Object.getOwnPropertyNames(error))].join('\n');
+}
+
 /** byok's own store over in-memory providers; `config` and `secretsProvider` are exposed for inspection. */
 export function memoryStore() {
   const config = createInMemoryProvider<ValuesRecord>([]);

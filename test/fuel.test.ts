@@ -8,6 +8,7 @@ import { makeModelCall, resolveModel } from '../src/call';
 import { ModelCallError } from '../src/types';
 import {
   byokSchema,
+  CATALOG,
   createByokStore,
   endpointSource,
   FATAL_CODES,
@@ -23,7 +24,7 @@ import {
   type ValuesRecord,
 } from '../src';
 import { dataProviderSecretBackend } from '../src/store';
-import { anthropicReply, fakeTransport } from './helpers';
+import { anthropicReply, everythingIn, fakeTransport } from './helpers';
 
 const KEY = 'sk-ant-api03-SECRETSECRETSECRET-1234';
 
@@ -450,6 +451,29 @@ describe('pickFuel and makeModelCall', () => {
         }
       }
     }
+  });
+
+  it('picks no fuel when hand-written settings cannot be read, and says so in its own words', async () => {
+    const noKey = new ModelCallError('no_key', 'none here');
+    const failures: Array<[unknown, object]> = [
+      [new Error(`offline, last reply: ${KEY}`, { cause: KEY }), { name: 'ModelCallError', code: 'no_source', message: 'Impossible de lire.' }],
+      [new DOMException(KEY, 'AbortError'), { name: 'AbortError', message: 'Annulé.' }],
+      [noKey, noKey],
+    ];
+    const messages = { 'panel.load_failed': 'Impossible de lire.', 'call.cancelled': 'Annulé.' };
+    for (const [thrown, wanted] of failures) {
+      const settings = { catalog: CATALOG, values: () => Promise.reject(thrown), revealKey: async () => KEY };
+      const error = await pickFuel(settings, { messages }).catch((e: unknown) => e);
+      expect(error).toMatchObject(wanted);
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
+  });
+
+  it('names the setting, never the value, when it refuses an AI fuel', async () => {
+    const store = createByokStore({ fuel: [endpointSource({ url: '/x' })] });
+    const error = await store.save({ 'fuel.source': KEY }).catch((e: unknown) => e);
+    expect((error as Error).message).toBe('byok: the value of fuel.source is not an AI fuel this app offers');
+    expect(everythingIn(error)).not.toContain('SECRET');
   });
 
   it("leaves a cancel a cancel, and a ModelCallError itself, when the host's read throws one", async () => {
