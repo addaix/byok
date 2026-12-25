@@ -242,6 +242,51 @@ describe('fromSection (a host mounted byok under a prefix)', () => {
     }
     expect(() => fromSection({ effective, secrets, prefix: '.' })).toThrow(/prefix/);
   });
+
+  const refusing = (thrown: unknown) => () => Promise.reject(thrown);
+  const failures = [new Error(`offline, last reply: ${KEY}`), KEY, new TypeError(KEY)];
+
+  it('says in its own words that a read failed', async () => {
+    for (const thrown of failures) {
+      const settings = fromSection({ effective: refusing(thrown), secrets: { reveal: refusing(thrown) }, prefix: 'ai' });
+      await expect(settings.revealKey('anthropic')).rejects.toThrow(/^byok secret backend: read `ai\.keys\.anthropic` failed$/);
+      await expect(settings.values()).rejects.toThrow(/^byok: the settings could not be read$/);
+    }
+    const atOnce = () => {
+      throw new Error(KEY); // not a promise: the call itself
+    };
+    const settings = fromSection({ effective: atOnce, secrets: { reveal: atOnce }, prefix: 'ai' });
+    await expect(settings.revealKey('anthropic')).rejects.toThrow(/^byok secret backend: read/);
+    await expect(settings.values()).rejects.toThrow(/^byok: the settings could not be read$/);
+  });
+
+  it("keeps the kind of a cancel, and a ModelCallError itself, from the host's read", async () => {
+    const noKey = new ModelCallError('no_key', 'none here');
+    const cancelled = new DOMException(KEY, 'AbortError');
+    for (const [thrown, wanted] of [[noKey, noKey], [cancelled, { name: 'AbortError', message: 'The call was cancelled.' }]] as const) {
+      const settings = fromSection({ effective: refusing(thrown), secrets: { reveal: refusing(thrown) }, prefix: 'ai' });
+      for (const read of [() => settings.values(), () => settings.revealKey('anthropic')]) {
+        if (wanted === noKey) await expect(read()).rejects.toBe(noKey);
+        else await expect(read()).rejects.toMatchObject(wanted);
+      }
+    }
+  });
+});
+
+describe('moving keys, when a storage fails', () => {
+  it('names the key and the act, whichever side failed', async () => {
+    const refuse = () => Promise.reject(new Error(`last reply: ${KEY}`));
+    const host = memoryStore().secrets;
+    const old = async () => KEY;
+    const move = (from: () => Promise<string>, broken: object = {}) =>
+      adoptKeys({ from, into: sectionKeys({ secrets: { ...host, ...broken }, prefix: 'ai' }), services: ['anthropic'] });
+    await expect(move(old, { reveal: refuse })).rejects.toThrow(/^byok secret backend: read `ai\.keys\.anthropic` failed$/);
+    await expect(move(old, { set: refuse })).rejects.toThrow(/^byok secret backend: write `ai\.keys\.anthropic` failed$/);
+    await expect(move(refuse)).rejects.toThrow(/^byok: the older `keys\.anthropic` could not be read$/);
+    const forgetting = sectionKeys({ secrets: { ...host, delete: refuse }, prefix: 'ai' });
+    await expect(forgetting.setKey('anthropic', '')).rejects.toThrow(/^byok secret backend: delete `ai\.keys\.anthropic` failed$/);
+    expect(await host.list()).toEqual([]); // nothing was moved
+  });
 });
 
 describe('namespace, custom models and moving keys', () => {
