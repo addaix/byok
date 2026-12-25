@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { adoptKeys, sectionKeys, ANTHROPIC, byokDefaults, byokSchema, CATALOG, createByokStore, fromSection, keyField, modelChoice, OPENAI, serviceInfo } from '../src';
+import { adoptKeys, sectionKeys, ANTHROPIC, byokDefaults, byokSchema, CATALOG, createByokStore, fromSection, keyField, ModelCallError, modelChoice, OPENAI, serviceInfo } from '../src';
 import { memoryStore } from './helpers';
 
 const KEY = 'sk-ant-api03-SECRETSECRETSECRET-1234';
@@ -185,6 +185,29 @@ describe('a store kept elsewhere, when a read fails', () => {
     secretsProvider.getList = () => all({});
     expect(await store.revealKey('anthropic')).toBe('');
     expect(await secrets.has('keys.openai')).toBe(true);
+  });
+
+  it('words the failures of a secret backend of the caller itself', async () => {
+    const { config, secrets } = memoryStore();
+    const store = createByokStore({ config, secrets: { ...secrets, get: offline, reveal: offline, set: offline, delete: offline } });
+    const failures: Array<[() => Promise<unknown>, string]> = [
+      [() => store.load(), 'read'],
+      [() => store.revealKey('anthropic'), 'read'],
+      [() => store.setKey('anthropic', KEY), 'write'],
+      [() => store.setKey('anthropic', ''), 'delete'],
+      [() => store.forgetKey('anthropic'), 'delete'],
+    ];
+    for (const [act, what] of failures) {
+      await expect(act()).rejects.toThrow(new RegExp(`^byok secret backend: ${what} \`keys\\.anthropic\` failed$`));
+    }
+  });
+
+  it('leaves a cancel a cancel, and a ModelCallError itself, when the secret backend throws one', async () => {
+    const { config, secrets } = memoryStore();
+    const throwing = (error: unknown) => createByokStore({ config, secrets: { ...secrets, reveal: () => Promise.reject(error) } }).revealKey('anthropic');
+    await expect(throwing(new DOMException(`stopped at ${KEY}`, 'AbortError'))).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
+    const noKey = new ModelCallError('no_key', 'none here');
+    await expect(throwing(noKey)).rejects.toBe(noKey);
   });
 
   it('never takes an unreadable key for no key, nor says what the storage answered', async () => {

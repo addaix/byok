@@ -168,9 +168,11 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
   let heardUnit: FuelUnit | undefined;
   let inFlight: Promise<FuelStatus> | undefined;
   let generation = 0; // a hello started before a failed call must not bring `ready` back
+  let asked = 0; // hellos are numbered as they are sent
+  let newest = 0; // the latest of those that answered: an older one that lands after it changes nothing
   const nameOf = () => options.label ?? heard ?? id;
 
-  async function hello(signal?: AbortSignal): Promise<FuelStatus> {
+  async function hello(number: number, signal?: AbortSignal): Promise<FuelStatus> {
     const fallback = nameOf();
     const { signal: bounded, done } = timed(probeTimeoutMs, signal);
     try {
@@ -178,9 +180,15 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       if (!res.ok) return { ready: false, label: fallback, code: res.status === 402 ? 'no_credit' : 'no_source' };
       const fuel = ((await res.json()) as { fuel?: Record<string, unknown> } | null)?.fuel;
       if (!fuel || fuel.wire !== FUEL_WIRE) return { ready: false, label: fallback, code: 'no_source' };
-      heard = cleanLabel(fuel.label) ?? heard;
-      const label = options.label ?? heard ?? id;
+      const said = cleanLabel(fuel.label);
+      const label = options.label ?? said ?? heard ?? id;
       const unit = typeof fuel.unit === 'string' && UNITS.has(fuel.unit) ? (fuel.unit as FuelUnit) : 'usd';
+      if (number > newest) {
+        // Heard even when it says "no credit", or when a call failed meanwhile.
+        newest = number;
+        heard = said ?? heard;
+        heardUnit = unit;
+      }
       const balance = num(fuel.balance);
       if (unit === 'credits' && balance !== undefined && balance <= 0) return { ready: false, label, code: 'no_credit' };
       const allowance = cleanAllowance(fuel.allowance, Date.now());
@@ -205,21 +213,21 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       // One hello at a time, shared by every caller that does not bring its own signal.
       if (!signal && inFlight) return inFlight;
       const started = generation;
-      const asked = hello(signal).then((status) => {
+      const number = ++asked;
+      const answer = hello(number, signal).then((status) => {
+        if (number < newest) return status;
+        if (!signal?.aborted) newest = number; // a failure is an answer too; a cancel is none
         if (!status.ready) ready = undefined; // a failure is never reused
-        else if (!signal?.aborted) {
-          heardUnit = status.unit; // true also when a call failed meanwhile
-          if (started === generation) ready = { status, at: Date.now() };
-        }
+        else if (!signal?.aborted && started === generation) ready = { status, at: Date.now() };
         return status;
       });
       if (!signal) {
-        inFlight = asked;
-        void asked.finally(() => {
-          if (inFlight === asked) inFlight = undefined;
+        inFlight = answer;
+        void answer.finally(() => {
+          if (inFlight === answer) inFlight = undefined;
         });
       }
-      return asked;
+      return answer;
     },
 
     modelCall({ model, system, maxOutputTokens, onUsage, messages }: SourceCallOptions = {}): ModelCall {

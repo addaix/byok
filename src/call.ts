@@ -210,7 +210,7 @@ export interface MakeModelCallOptions extends ModelCallOptions {
    * no extra spend") so the call uses exactly that fuel. Left out, the fuel is picked here.
    */
   pick?: FuelPick;
-  /** Cancels the pick (the probes) when it is made here. */
+  /** Cancels the pick (the probes) when it is made here. Aborted already, or by the end of the pick: an AbortError. */
   signal?: AbortSignal;
 }
 
@@ -226,8 +226,13 @@ export interface MakeModelCallOptions extends ModelCallOptions {
 export async function makeModelCall(settings: ByokSettings, options: MakeModelCallOptions = {}): Promise<ModelCall & { fuel?: FuelPick }> {
   const { pick: given, signal, ...callOptions } = options;
   options = callOptions;
+  const stopIfCancelled = () => {
+    if (signal?.aborted) throw new DOMException(resolveMessages(options.messages)['call.cancelled'], 'AbortError');
+  };
+  stopIfCancelled();
   if (settings.fuel?.length) {
     const pick = given ?? (await readSettings(options.messages, () => pickFuel(settings, { messages: options.messages, signal })));
+    stopIfCancelled(); // a cancelled probe says "not answering", which is not why
     if (pick.source) {
       if (!pick.status.ready) throw plainError(pick.status.code, { name: pick.status.label }, { messages: options.messages });
       const values = await readSettings(options.messages, () => settings.values());

@@ -148,6 +148,69 @@ describe('endpointSource', () => {
     expect(usage[0]!.unit).toBe('none');
   });
 
+  /** An endpoint whose hellos are answered by hand, in any order, and whose first call fails. */
+  function handAnswered() {
+    const answers: Array<(fuel: Record<string, unknown> | number) => void> = [];
+    let calls = 0;
+    const fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/hello')) {
+        return new Promise<Response>((resolve) =>
+          answers.push((fuel) => resolve(typeof fuel === 'number' ? new Response('{}', { status: fuel }) : new Response(JSON.stringify({ fuel: { wire: FUEL_WIRE, ...fuel } })))),
+        );
+      }
+      return ++calls === 1 ? new Response('{}', { status: 429 }) : new Response(textStream('the answer'));
+    }) as typeof globalThis.fetch;
+    const usage: FuelUsage[] = [];
+    const source = endpointSource({ url: '/fuel', fetch });
+    return { source, answers, usage, call: source.modelCall({ onUsage: (u) => usage.push(u) }) };
+  }
+
+  it('takes the unit of a hello that says there is no credit left', async () => {
+    const { source, answers, usage, call } = handAnswered();
+    for (const fuel of [{ unit: 'none' }, { unit: 'credits', balance: 0 }]) {
+      const asked = source.probe({ fresh: true });
+      answers.at(-1)!(fuel);
+      await asked;
+    }
+    await expect(call('one')).rejects.toMatchObject({ code: 'rate_limit' });
+    await call('two');
+    expect(usage[0]!.unit).toBe('credits');
+  });
+
+  it('ignores an older hello that lands after a newer one', async () => {
+    for (const late of [{ label: 'Old', unit: 'credits' }, 503]) {
+      const { source, answers, usage, call } = handAnswered();
+      const older = source.probe({ signal: new AbortController().signal });
+      const newer = source.probe();
+      answers[1]!({ label: 'New', unit: 'none' });
+      const stands = await newer;
+      answers[0]!(late);
+      await older;
+      expect(await source.probe()).toBe(stands); // remembered: not asked again
+      expect(answers).toHaveLength(2);
+      const failed = (await call('one').catch((e: unknown) => e)) as Error;
+      expect(failed.message).toContain('New');
+      await call('two');
+      expect(usage[0]!.unit).toBe('none');
+    }
+  });
+
+  it('does not bring back an older hello after a newer one failed, but does after a cancelled one', async () => {
+    for (const cancelled of [false, true]) {
+      const { source, answers } = handAnswered();
+      const controller = new AbortController();
+      const older = source.probe();
+      const newer = source.probe({ signal: controller.signal });
+      if (cancelled) controller.abort();
+      answers[1]!(503);
+      expect(await newer).toMatchObject({ ready: false });
+      answers[0]!({ unit: 'none' });
+      await older;
+      void source.probe();
+      expect(answers).toHaveLength(cancelled ? 2 : 3); // 3: asked again
+    }
+  });
+
   it('takes the unit of a hello that a failed call overtook', async () => {
     let answer!: () => void;
     const hello = (unit: string) => new Response(JSON.stringify({ fuel: { wire: FUEL_WIRE, label: 'H', unit } }));
@@ -366,6 +429,22 @@ describe('pickFuel and makeModelCall', () => {
     const pick = await pickFuel(settings);
     expect(pick).toMatchObject({ id: 'key', status: { ready: false, code: 'no_source' } });
     expect(fuelLine(pick)).toBe('Your Anthropic key: not answering');
+  });
+
+  it('is an AbortError when the signal is aborted already, or during the pick', async () => {
+    const down = endpointSource({ url: '/x', id: 'down', fetch: fakeEndpoint({ helloStatus: 503 }).fetch });
+    for (const fuel of [[], [down], [up()]]) {
+      for (const key of ['', KEY]) {
+        const settings = fromSection({ effective: () => ({}), secrets: { reveal: async () => key }, prefix: 'ai', fuel });
+        await expect(makeModelCall(settings, { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
+      }
+    }
+    for (const reveal of ['', KEY]) {
+      const controller = new AbortController();
+      const stops: FuelSource = { id: 'stops', probe: async () => (controller.abort(), { ready: false, label: 'Stops', code: 'no_source' }), modelCall: () => async () => '' };
+      const settings = fromSection({ effective: () => ({}), secrets: { reveal: async () => reveal }, prefix: 'ai', fuel: [stops] });
+      await expect(makeModelCall(settings, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    }
   });
 
   it('calls with the pick the page showed, and says which on the call', async () => {

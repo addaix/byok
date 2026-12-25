@@ -23,7 +23,7 @@ import { CATALOG, servicesOf } from './catalog';
 import { DEFAULT_MESSAGES } from './messages';
 import { checkFuelIds, fuelChoices, type FuelSource } from './fuel';
 import { byokDefaults, byokSchema, FUEL_FIELD, fuelChoiceSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
-import { makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
+import { isAbort, isModelCallError, makeSecretRef, type Catalog, type SecretBackend, type SecretRef, type ServiceId } from './types';
 
 /** What byok reads: the plain choices, (for a call only) a service's key, and the services offered. */
 export interface ByokSettings {
@@ -118,6 +118,28 @@ async function put<T extends { id: string }>(provider: DataProvider<T>, record: 
   else await provider.create(record);
 }
 
+/** A secret backend's failure in byok's words: what failed and for which key, never why. */
+class SecretBackendError extends Error {}
+
+/** `call`, its failure in byok's own words: the storage's may carry the stored text. */
+async function guarded<R>(what: string, key: string | undefined, call: () => Promise<R>): Promise<R> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof SecretBackendError || isModelCallError(error)) throw error; // byok's words already
+    if (isAbort(error)) throw new DOMException(DEFAULT_MESSAGES['call.cancelled'], 'AbortError');
+    throw new SecretBackendError(`byok secret backend: ${what}${key === undefined ? '' : ` \`${key}\``} failed`);
+  }
+}
+
+/** The part of a secret backend byok's own store uses, whoever wrote it, with its failures in byok's words. */
+const inOwnWords = (secrets: SecretBackend): Pick<SecretBackend, 'get' | 'reveal' | 'set' | 'delete'> => ({
+  get: (key) => guarded('read', key, () => secrets.get(key)),
+  reveal: (key) => guarded('read', key, () => secrets.reveal(key)),
+  set: (key, value) => guarded('write', key, () => secrets.set(key, value)),
+  delete: (key) => guarded('delete', key, () => secrets.delete(key)),
+});
+
 /**
  * A `SecretBackend` over any zodal `DataProvider`. Not exported from `byok`: it is the same
  * contract as zodal-dials `providerSecretBackend` (same record ids, `secret:` + key, and `value`
@@ -127,13 +149,6 @@ async function put<T extends { id: string }>(provider: DataProvider<T>, record: 
  */
 export function dataProviderSecretBackend(provider: DataProvider<SecretRecord>, { namespace = 'secret:' } = {}): SecretBackend {
   const idOf = (key: string) => `${namespace}${key}`;
-  const guarded = async <R>(what: string, key: string | undefined, call: () => Promise<R>): Promise<R> => {
-    try {
-      return await call();
-    } catch {
-      throw new Error(`byok secret backend: ${what}${key === undefined ? '' : ` \`${key}\``} failed`);
-    }
-  };
   const record = (key: string) => guarded('read', key, () => getOrUndefined(provider, idOf(key)));
   const read = async (key: string) => (await record(key))?.value || undefined;
   return {
@@ -180,7 +195,8 @@ function plainValuesOf(raw: Record<string, unknown>, catalog: Catalog, fuel: rea
  * `<namespace>:settings`, keys under `<namespace>:secrets`. Pass `config` (a zodal `DataProvider`)
  * and `secrets` (a `SecretBackend`) to keep them elsewhere, a server vault for instance, and then
  * `where` to say so to the person. A `config` keeps its records by `id`, and its `getList` (with its
- * `total`) tells a record that is missing from a read that failed.
+ * `total`) tells a record that is missing from a read that failed. A failure of either is said in
+ * byok's own words, since the storage's may quote what it holds.
  */
 export function createByokStore({
   catalog = CATALOG,
@@ -200,7 +216,7 @@ export function createByokStore({
 } = {}): ByokStore {
   checkFuelIds(fuel);
   const plain = config ?? createLocalStorageProvider<ValuesRecord>({ storageKey: `${namespace}:settings` });
-  const keys = secrets ?? deviceSecretBackend({ namespace });
+  const keys = inOwnWords(secrets ?? deviceSecretBackend({ namespace }));
   const schemaShape = byokSchema({ catalog }).shape as Record<string, { parse(v: unknown): unknown }>;
   const record = async () => {
     try {
