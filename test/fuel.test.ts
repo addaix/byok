@@ -8,6 +8,7 @@ import { makeModelCall, resolveModel } from '../src/call';
 import { ModelCallError } from '../src/types';
 import {
   byokSchema,
+  CATALOG,
   createByokStore,
   endpointSource,
   FATAL_CODES,
@@ -23,7 +24,7 @@ import {
   type ValuesRecord,
 } from '../src';
 import { dataProviderSecretBackend } from '../src/store';
-import { anthropicReply, fakeTransport } from './helpers';
+import { anthropicReply, everythingIn, fakeTransport } from './helpers';
 
 const KEY = 'sk-ant-api03-SECRETSECRETSECRET-1234';
 
@@ -450,6 +451,87 @@ describe('pickFuel and makeModelCall', () => {
         }
       }
     }
+  });
+
+  it('picks no fuel when hand-written settings cannot be read, and says so in its own words', async () => {
+    const noKey = new ModelCallError('no_key', 'none here');
+    const failures: Array<[unknown, object]> = [
+      [new Error(`offline, last reply: ${KEY}`, { cause: KEY }), { name: 'ModelCallError', code: 'no_source', message: 'Impossible de lire.' }],
+      [new DOMException(KEY, 'AbortError'), { name: 'AbortError', message: 'Annulé.' }],
+      [noKey, noKey],
+    ];
+    const messages = { 'panel.load_failed': 'Impossible de lire.', 'call.cancelled': 'Annulé.' };
+    for (const [thrown, wanted] of failures) {
+      const settings = { catalog: CATALOG, values: () => Promise.reject(thrown), revealKey: async () => KEY };
+      const error = await pickFuel(settings, { messages }).catch((e: unknown) => e);
+      expect(error).toMatchObject(wanted);
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
+  });
+
+  it('names the setting, never the value, when it refuses an AI fuel', async () => {
+    const store = createByokStore({ fuel: [endpointSource({ url: '/x' })] });
+    const error = await store.save({ 'fuel.source': KEY }).catch((e: unknown) => e);
+    expect((error as Error).message).toBe('byok: the value of fuel.source is not an AI fuel this app offers');
+    expect(everythingIn(error)).not.toContain('SECRET');
+  });
+
+  it('does not repeat a service byok does not know, from hand-written settings', async () => {
+    const values = async () => ({ 'text.service': KEY, 'text.model': '' }) as never;
+    const settings = { catalog: CATALOG, values, revealKey: async () => KEY };
+    for (const start of [makeModelCall, resolveModel, pickFuel]) {
+      const error = await start(settings).then(() => undefined, (e: unknown) => e);
+      expect((error as Error).message).toBe('byok: the catalog does not offer the service that is asked for');
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
+  });
+
+  it('fails in its own words when the app cannot say the cap of a reply', async () => {
+    const { fetch } = fakeEndpoint({});
+    const maxOutputTokens = () => {
+      throw new Error(KEY);
+    };
+    const error = await endpointSource({ url: '/x', fetch }).modelCall({ maxOutputTokens })('hi').catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: 'ModelCallError', code: 'failed' });
+    expect(everythingIn(error)).not.toContain('SECRET');
+  });
+
+  it('leaves a cancel a cancel, and a ModelCallError itself, when the cap of a reply throws one', async () => {
+    const { fetch } = fakeEndpoint({});
+    const noKey = new ModelCallError('no_key', 'none here');
+    const capped = (error: unknown, signal?: AbortSignal) =>
+      endpointSource({ url: '/x', fetch }).modelCall({ maxOutputTokens: () => { throw error; } })('hi', { signal });
+    await expect(capped(noKey)).rejects.toBe(noKey);
+    for (const stopped of [capped(new DOMException(KEY, 'AbortError')), capped(new Error(KEY), AbortSignal.abort())]) {
+      await expect(stopped).rejects.toMatchObject({ name: 'AbortError', message: 'The call was cancelled.' });
+    }
+  });
+
+  it('words a setting that fails when it is looked at, at the first read or a later one', async () => {
+    const failing = (field: string) => Object.defineProperty({ 'text.service': 'anthropic', 'text.model': '' }, field, { get() { throw new Error(KEY); } });
+    const fine = { 'text.service': 'anthropic', 'text.model': '' };
+    const settings = (first: object, later: object, fuel: FuelSource[]) => {
+      const answers = [first];
+      return { catalog: CATALOG, values: async () => (answers.shift() ?? later) as never, revealKey: async () => KEY, fuel };
+    };
+    const cases = [
+      [pickFuel, failing('fuel.source'), fine, []],
+      [pickFuel, fine, failing('text.service'), []],
+      [makeModelCall, fine, failing('text.model'), [up()]],
+    ] as const;
+    for (const [start, first, later, fuel] of cases) {
+      const error = await start(settings(first, later, [...fuel])).then(() => undefined, (e: unknown) => e);
+      expect(error).toMatchObject({ name: 'ModelCallError', code: 'no_source', message: 'Could not read the AI settings.' });
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
+  });
+
+  it('fails as a ModelCallError when the service is unknown and no source answers', async () => {
+    const down = endpointSource({ url: '/x', id: 'down', fetch: fakeEndpoint({ helloStatus: 503 }).fetch });
+    const values = async () => ({ 'text.service': KEY, 'text.model': '' }) as never;
+    const error = await makeModelCall({ catalog: CATALOG, values, revealKey: async () => KEY, fuel: [down] }).then(() => undefined, (e: unknown) => e);
+    expect(error).toMatchObject({ name: 'ModelCallError', code: 'no_source' });
+    expect(everythingIn(error)).not.toContain('SECRET');
   });
 
   it("leaves a cancel a cancel, and a ModelCallError itself, when the host's read throws one", async () => {

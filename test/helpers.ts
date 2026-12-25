@@ -1,4 +1,5 @@
 /** Test helpers: a fake network, and byok's own store kept in memory. */
+import { inspect } from 'node:util';
 import { createInMemoryProvider } from '@zodal/store';
 import { createByokStore, IN_THIS_BROWSER, type SecretRecord, type ValuesRecord } from '../src';
 import { dataProviderSecretBackend } from '../src/store';
@@ -28,6 +29,13 @@ export const anthropicReply = (text: string, stop_reason = 'end_turn') => ({
   id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text }],
   stop_reason, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 3 },
 });
+
+/** All an error says: its name, message, stack, cause and own fields, however deep. */
+export function everythingIn(error: unknown): string {
+  if (!(error instanceof Error)) throw new Error('not an Error');
+  const { name, message, stack, cause } = error;
+  return [name, message, stack, String(cause), inspect(error, { depth: Infinity, showHidden: true, getters: true, maxArrayLength: null, maxStringLength: null })].join('\n');
+}
 
 /** byok's own store over in-memory providers; `config` and `secretsProvider` are exposed for inspection. */
 export function memoryStore() {

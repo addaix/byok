@@ -20,6 +20,7 @@
 import type { DataProvider } from '@zodal/store';
 import { createLocalStorageProvider } from '@zodal/store-localstorage';
 import { CATALOG, servicesOf } from './catalog';
+import { cancelled } from './errors';
 import { DEFAULT_MESSAGES } from './messages';
 import { checkFuelIds, fuelChoices, type FuelSource } from './fuel';
 import { byokDefaults, byokSchema, FUEL_FIELD, fuelChoiceSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
@@ -144,15 +145,18 @@ async function hostRead<R>(read: () => R | Promise<R>, failed: () => Error): Pro
     return await read();
   } catch (error) {
     if (error instanceof ModelCallError || error instanceof SecretBackendError) throw error;
-    if (isAbort(error)) throw new DOMException(DEFAULT_MESSAGES['call.cancelled'], 'AbortError');
+    if (isAbort(error)) throw cancelled();
     throw failed();
   }
 }
 
+/** byok's own ref of a key, from what a host's `get` or `set` returned: only its `isSet` is read. */
+const ownRef = (key: string, given: SecretRef | undefined, whenUnsaid: boolean): SecretRef => makeSecretRef(key, Boolean(given?.isSet ?? whenUnsaid));
+
 /** What reading, setting and forgetting a key needs of a secret backend, whoever wrote it, with its failures in byok's words. */
 const inOwnWords = (secrets: Pick<SecretBackend, 'reveal' | 'set' | 'delete'>): Pick<SecretBackend, 'reveal' | 'set' | 'delete'> => ({
   reveal: (key) => guarded('read', key, () => secrets.reveal(key)),
-  set: (key, value) => guarded('write', key, () => secrets.set(key, value)),
+  set: (key, value) => guarded('write', key, async () => ownRef(key, await secrets.set(key, value), value !== '')),
   delete: (key) => guarded('delete', key, () => secrets.delete(key)),
 });
 
@@ -259,7 +263,8 @@ export function createByokStore({
     async load() {
       const refs: ByokView['keys'] = {};
       for (const service of servicesOf(catalog)) {
-        refs[service] = await guarded('read', keyField(service), () => backend.get(keyField(service)));
+        const id = keyField(service);
+        refs[service] = await guarded('read', id, async () => ownRef(id, await backend.get(id), false));
       }
       return { values: await values(), keys: refs };
     },
@@ -270,7 +275,7 @@ export function createByokStore({
       for (const [name, value] of Object.entries(patch)) {
         if (name === FUEL_FIELD) {
           if (!fuel.length || !fuelChoices(fuel).includes(fuelChoiceSchema.parse(value))) {
-            throw new Error(`byok: "${String(value)}" is not an AI fuel this app offers`);
+            throw new Error(`byok: the value of ${FUEL_FIELD} is not an AI fuel this app offers`);
           }
           continue;
         }

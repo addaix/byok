@@ -8,7 +8,7 @@
  * `call.ts` (`toModelCallError`), the one module that imports the SDK.
  */
 import { DEFAULT_MESSAGES, resolveMessages, say, type MessagesInput } from './messages';
-import { ModelCallError, type ModelCallErrorCode, type ServiceInfo } from './types';
+import { isAbort, ModelCallError, type ModelCallErrorCode, type ServiceInfo } from './types';
 
 /** The English sentence for each code; `{name}` is the service's name, `{model}` the model id. */
 export const SENTENCES: Readonly<Record<ModelCallErrorCode, string>> = {
@@ -46,6 +46,25 @@ export function sentenceFor(code: ModelCallErrorCode, info: Pick<ServiceInfo, 'n
 /** The error for a code, as its fixed sentence. */
 export function plainError(code: ModelCallErrorCode, info: Pick<ServiceInfo, 'name'>, options: SentenceOptions = {}): ModelCallError {
   return new ModelCallError(code, sentenceFor(code, info, options), options.status);
+}
+
+/** The error a cancelled call or read ends in: always this one, never the `AbortError` that was caught. */
+export function cancelled(messages?: MessagesInput): DOMException {
+  return new DOMException(resolveMessages(messages)['call.cancelled'], 'AbortError');
+}
+
+/**
+ * A read of the settings, its failure in byok's words: a host's storage may quote what it holds.
+ * A `ModelCallError` passes as it is, so a host can say its own sentence.
+ */
+export async function readSettings<T>(messages: MessagesInput | undefined, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ModelCallError) throw error;
+    if (isAbort(error)) throw cancelled(messages);
+    throw new ModelCallError('no_source', resolveMessages(messages)['panel.load_failed']);
+  }
 }
 
 /**

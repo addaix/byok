@@ -104,10 +104,10 @@ export function visionModels(service: ServiceId, catalog: Catalog = CATALOG): Mo
 /** The ids a catalog offers, in its order. */
 export const servicesOf = (catalog: Catalog): ServiceId[] => Object.keys(catalog) as ServiceId[];
 
-/** A service's entry; throws, naming the service, when the catalog does not offer it. */
+/** A service's entry; throws when the catalog does not offer it, naming a service byok knows. */
 export function serviceInfo(service: ServiceId, catalog: Catalog = CATALOG): ServiceInfo {
-  const info = catalog[service];
-  if (!info) throw new Error(`byok: the catalog does not offer the service "${String(service)}"`);
+  const info = Object.hasOwn(catalog, service) ? catalog[service] : undefined;
+  if (!info) throw new Error(`byok: the catalog does not offer the service ${Object.hasOwn(CATALOG, service) ? `"${service}"` : 'that is asked for'}`);
   return info;
 }
 

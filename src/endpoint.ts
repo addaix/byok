@@ -15,9 +15,9 @@
  * shown or kept: only its code. Its label is shortened and its answer is data: a page parses or
  * displays it as text, never as HTML. Plain `fetch`, no AI SDK: entry `@addaix/byok`.
  */
-import { codeFor, plainError } from './errors';
+import { cancelled, codeFor, plainError } from './errors';
 import type { FuelAllowance, FuelSource, FuelStatus, PromptFuelSource, FuelUnit, FuelWindow, SourceCallOptions } from './fuel';
-import { resolveMessages, type MessagesInput } from './messages';
+import type { MessagesInput } from './messages';
 import { isAbort, ModelCallError, promptNonText, promptText, type ModelCall, type ModelCallErrorCode } from './types';
 
 /** The wire version this client speaks. */
@@ -245,12 +245,20 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
         // (Not `fail`: the source itself is fine, so its readiness stands.)
         if (promptNonText(prompt).length) throw plainError('no_vision', { name: nameOf() }, { model: model ?? '', messages });
         const words = promptText(prompt);
+        let cap: number | undefined;
+        try {
+          cap = typeof maxOutputTokens === 'function' ? maxOutputTokens(words) : maxOutputTokens;
+        } catch (error) {
+          if (isAbort(error) || signal?.aborted) throw cancelled(messages);
+          if (error instanceof ModelCallError) throw error;
+          throw plainError('failed', { name: nameOf() }, { model: model ?? '', messages }); // not `fail`: the source is fine
+        }
         const body = {
           wire: FUEL_WIRE,
           prompt: words,
           ...(system ? { system } : {}),
           ...(model ? { model } : {}),
-          ...(maxOutputTokens ? { maxOutputTokens: typeof maxOutputTokens === 'function' ? maxOutputTokens(words) : maxOutputTokens } : {}),
+          ...(maxOutputTokens ? { maxOutputTokens: cap } : {}),
         };
         let res: Response;
         try {
@@ -316,8 +324,4 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
       };
     },
   };
-}
-
-function cancelled(messages?: MessagesInput): DOMException {
-  return new DOMException(resolveMessages(messages)['call.cancelled'], 'AbortError');
 }
