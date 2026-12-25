@@ -210,7 +210,7 @@ export interface MakeModelCallOptions extends ModelCallOptions {
    * no extra spend") so the call uses exactly that fuel. Left out, the fuel is picked here.
    */
   pick?: FuelPick;
-  /** Cancels the pick (the probes) when it is made here. */
+  /** Cancels the pick (the probes) when it is made here. Aborted before the call is ready: an AbortError, once a read under way has ended. */
   signal?: AbortSignal;
 }
 
@@ -226,11 +226,23 @@ export interface MakeModelCallOptions extends ModelCallOptions {
 export async function makeModelCall(settings: ByokSettings, options: MakeModelCallOptions = {}): Promise<ModelCall & { fuel?: FuelPick }> {
   const { pick: given, signal, ...callOptions } = options;
   options = callOptions;
+  const stopIfCancelled = () => {
+    if (signal?.aborted) throw new DOMException(resolveMessages(options.messages)['call.cancelled'], 'AbortError');
+  };
+  /** A cancel during `read` is an AbortError, whatever it said: a cancelled probe says "not answering". */
+  const unlessCancelled = async <T>(read: () => Promise<T>): Promise<T> => {
+    try {
+      return await read();
+    } finally {
+      stopIfCancelled();
+    }
+  };
+  stopIfCancelled();
   if (settings.fuel?.length) {
-    const pick = given ?? (await readSettings(options.messages, () => pickFuel(settings, { messages: options.messages, signal })));
+    const pick = given ?? (await unlessCancelled(() => readSettings(options.messages, () => pickFuel(settings, { messages: options.messages, signal }))));
     if (pick.source) {
       if (!pick.status.ready) throw plainError(pick.status.code, { name: pick.status.label }, { messages: options.messages });
-      const values = await readSettings(options.messages, () => settings.values());
+      const values = await unlessCancelled(() => readSettings(options.messages, () => settings.values()));
       const catalog = options.catalog ?? settings.catalog;
       const model = values['text.model'] ? modelChoice(values['text.service'], values['text.model'], catalog).id : undefined;
       const { maxOutputTokens, onUsage, messages, system } = options;
@@ -248,12 +260,12 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
     }
     // the key, picked here or by the caller: today's call, with its id on onUsage
     const onUsage = options.onUsage;
-    const keyed = modelCall(await choiceFrom(settings, options.messages), {
+    const keyed = modelCall(await unlessCancelled(() => choiceFrom(settings, options.messages)), {
       catalog: settings.catalog,
       ...options,
       ...(onUsage ? { onUsage: (u: FuelUsage) => onUsage({ ...u, fuel: pick.id, unit: 'usd' }) } : {}),
     });
     return Object.assign(keyed, { fuel: pick });
   }
-  return modelCall(await choiceFrom(settings, options.messages), { catalog: settings.catalog, ...options });
+  return modelCall(await unlessCancelled(() => choiceFrom(settings, options.messages)), { catalog: settings.catalog, ...options });
 }
