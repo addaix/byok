@@ -476,6 +476,26 @@ describe('pickFuel and makeModelCall', () => {
     expect(everythingIn(error)).not.toContain('SECRET');
   });
 
+  it('does not repeat a service byok does not know, from hand-written settings', async () => {
+    const values = async () => ({ 'text.service': KEY, 'text.model': '' }) as never;
+    const settings = { catalog: CATALOG, values, revealKey: async () => KEY };
+    for (const start of [makeModelCall, resolveModel, pickFuel]) {
+      const error = await start(settings).then(() => undefined, (e: unknown) => e);
+      expect((error as Error).message).toBe('byok: the catalog does not offer the service that is asked for');
+      expect(everythingIn(error)).not.toContain('SECRET');
+    }
+  });
+
+  it('fails in its own words when the app cannot say the cap of a reply', async () => {
+    const { fetch } = fakeEndpoint({});
+    const maxOutputTokens = () => {
+      throw new Error(KEY);
+    };
+    const error = await endpointSource({ url: '/x', fetch }).modelCall({ maxOutputTokens })('hi').catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: 'ModelCallError', code: 'failed' });
+    expect(everythingIn(error)).not.toContain('SECRET');
+  });
+
   it("leaves a cancel a cancel, and a ModelCallError itself, when the host's read throws one", async () => {
     const noKey = new ModelCallError('no_key', 'none here');
     const reading = (error: unknown) =>

@@ -20,6 +20,7 @@
 import type { DataProvider } from '@zodal/store';
 import { createLocalStorageProvider } from '@zodal/store-localstorage';
 import { CATALOG, servicesOf } from './catalog';
+import { cancelled } from './errors';
 import { DEFAULT_MESSAGES } from './messages';
 import { checkFuelIds, fuelChoices, type FuelSource } from './fuel';
 import { byokDefaults, byokSchema, FUEL_FIELD, fuelChoiceSchema, keyField, PLAIN_FIELDS, type ByokPlainValues } from './schema';
@@ -144,7 +145,7 @@ async function hostRead<R>(read: () => R | Promise<R>, failed: () => Error): Pro
     return await read();
   } catch (error) {
     if (error instanceof ModelCallError || error instanceof SecretBackendError) throw error;
-    if (isAbort(error)) throw new DOMException(DEFAULT_MESSAGES['call.cancelled'], 'AbortError');
+    if (isAbort(error)) throw cancelled();
     throw failed();
   }
 }
@@ -155,7 +156,7 @@ const ownRef = (key: string, given: SecretRef | undefined, whenUnsaid: boolean):
 /** What reading, setting and forgetting a key needs of a secret backend, whoever wrote it, with its failures in byok's words. */
 const inOwnWords = (secrets: Pick<SecretBackend, 'reveal' | 'set' | 'delete'>): Pick<SecretBackend, 'reveal' | 'set' | 'delete'> => ({
   reveal: (key) => guarded('read', key, () => secrets.reveal(key)),
-  set: async (key, value) => ownRef(key, await guarded('write', key, () => secrets.set(key, value)), value !== ''),
+  set: (key, value) => guarded('write', key, async () => ownRef(key, await secrets.set(key, value), value !== '')),
   delete: (key) => guarded('delete', key, () => secrets.delete(key)),
 });
 
@@ -263,7 +264,7 @@ export function createByokStore({
       const refs: ByokView['keys'] = {};
       for (const service of servicesOf(catalog)) {
         const id = keyField(service);
-        refs[service] = ownRef(id, await guarded('read', id, () => backend.get(id)), false);
+        refs[service] = await guarded('read', id, async () => ownRef(id, await backend.get(id), false));
       }
       return { values: await values(), keys: refs };
     },

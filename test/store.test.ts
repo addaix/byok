@@ -220,6 +220,10 @@ describe('a store kept elsewhere, when a read fails', () => {
     const refused = createByokStore({ config, secrets: { ...secrets, get: told(false), set: told(false) } });
     expect((await refused.setKey('anthropic', KEY)).isSet).toBe(false);
     expect((await refused.load()).keys.anthropic).toMatchObject({ isSet: false, masked: 'not set' });
+    const broken = async () => ({ get isSet(): boolean { throw new Error(KEY); } }) as never;
+    const failing = createByokStore({ config, secrets: { ...secrets, get: broken, set: broken } });
+    await expect(failing.setKey('anthropic', KEY)).rejects.toThrow(/^byok secret backend: write `keys\.anthropic` failed$/);
+    await expect(failing.load()).rejects.toThrow(/^byok secret backend: read `keys\.anthropic` failed$/);
     const silent = async () => undefined as never;
     const quiet = createByokStore({ config, secrets: { ...secrets, get: silent, set: silent } });
     expect((await quiet.setKey('anthropic', KEY)).isSet).toBe(true);

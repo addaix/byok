@@ -245,12 +245,18 @@ export function endpointSource(options: EndpointSourceOptions): PromptFuelSource
         // (Not `fail`: the source itself is fine, so its readiness stands.)
         if (promptNonText(prompt).length) throw plainError('no_vision', { name: nameOf() }, { model: model ?? '', messages });
         const words = promptText(prompt);
+        let cap: number | undefined;
+        try {
+          cap = typeof maxOutputTokens === 'function' ? maxOutputTokens(words) : maxOutputTokens;
+        } catch {
+          throw plainError('failed', { name: nameOf() }, { model: model ?? '', messages }); // the app's own, as in `modelCall`
+        }
         const body = {
           wire: FUEL_WIRE,
           prompt: words,
           ...(system ? { system } : {}),
           ...(model ? { model } : {}),
-          ...(maxOutputTokens ? { maxOutputTokens: typeof maxOutputTokens === 'function' ? maxOutputTokens(words) : maxOutputTokens } : {}),
+          ...(maxOutputTokens ? { maxOutputTokens: cap } : {}),
         };
         let res: Response;
         try {

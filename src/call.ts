@@ -9,9 +9,7 @@
  * The key read from the settings is sent to its own service and nowhere else: one driver per
  * service, and the registry below is a plain object, so which service gets which key is visible
  * in one place. Every failure comes back as a `ModelCallError`, a plain sentence that never
- * contains the key; a cancel stays an AbortError, in byok's words. A `ModelCallError` that a host's
- * own code throws (its `fetch`, its settings) passes as it is, so put no text of a storage or a
- * service in one.
+ * contains the key; a cancel stays an AbortError, in byok's words.
  */
 import { APICallError, generateText, RetryError, type LanguageModel } from 'ai';
 import { CATALOG, modelChoice, serviceInfo } from './catalog';
@@ -228,7 +226,7 @@ export async function makeModelCall(settings: ByokSettings, options: MakeModelCa
   };
   stopIfCancelled();
   if (settings.fuel?.length) {
-    const pick = given ?? (await unlessCancelled(() => pickFuel(settings, { messages: options.messages, signal })));
+    const pick = given ?? (await unlessCancelled(() => readSettings(options.messages, () => pickFuel(settings, { messages: options.messages, signal }))));
     if (pick.source) {
       if (!pick.status.ready) throw plainError(pick.status.code, { name: pick.status.label }, { messages: options.messages });
       const values = await unlessCancelled(() => readSettings(options.messages, () => settings.values()));

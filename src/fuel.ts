@@ -112,7 +112,7 @@ export interface FuelPick {
 
 /** The person's own key as a status: ready when one is set for the chosen service, not answering when it cannot be read. */
 async function keyStatus(settings: ByokSettings, messages?: MessagesInput): Promise<FuelStatus> {
-  const values = await settings.values();
+  const values = await readSettings(messages, () => settings.values());
   const service = values['text.service'];
   const name = serviceInfo(service, settings.catalog ?? CATALOG).name;
   const label = say(resolveMessages(messages), 'fuel.key_label', { name });
@@ -152,7 +152,7 @@ export const fuelChoices = (fuel: readonly { id: string }[]): string[] => [AUTO_
 /**
  * Which fuel a call made now would use. Never throws for a fuel, and never waits longer than
  * `timeoutMs` for a source (a probe that throws, or does not answer in time, counts as not
- * answering). It rejects only when the settings cannot be read, the person's choice being unknown
+ * answering). It rejects when the plain settings cannot be read, the person's choice being unknown
  * then: a `ModelCallError` (`no_source`) in byok's words, or an `AbortError` for a cancelled read.
  *
  * - The setting `fuel.source` names a source: that one only. Not ready is not ready; it never
@@ -163,14 +163,12 @@ export const fuelChoices = (fuel: readonly { id: string }[]): string[] => [AUTO_
  *
  * Pass the pick to `makeModelCall(settings, { pick })` to call with the fuel the page showed.
  */
-export async function pickFuel(settings: ByokSettings, options: PickFuelOptions = {}): Promise<FuelPick> {
-  return readSettings(options.messages, () => pick(settings, options));
-}
-
-/** `pickFuel`, a failed read of the settings as the settings said it. */
-async function pick(settings: ByokSettings, { signal, fresh, messages, timeoutMs = PICK_TIMEOUT_MS }: PickFuelOptions): Promise<FuelPick> {
+export async function pickFuel(
+  settings: ByokSettings,
+  { signal, fresh, messages, timeoutMs = PICK_TIMEOUT_MS }: PickFuelOptions = {},
+): Promise<FuelPick> {
   const sources = settings.fuel ?? [];
-  const choice = (await settings.values())['fuel.source'] ?? AUTO_FUEL;
+  const choice = (await readSettings(messages, () => settings.values()))['fuel.source'] ?? AUTO_FUEL;
   const probe = (source: FuelSource): Promise<FuelStatus> => {
     const down: FuelStatus = { ready: false, label: source.id, code: 'no_source' };
     let timer: ReturnType<typeof setTimeout> | undefined;
